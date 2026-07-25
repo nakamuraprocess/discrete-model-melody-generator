@@ -1,0 +1,1231 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Keep this page out of search engines. `noindex` drops it from results,
+       `nofollow` stops crawlers following any links, `noarchive`/`nosnippet`
+       suppress cached copies and result previews, and `noimageindex` keeps
+       images out of image search. -->
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+  <meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet, noimageindex">
+  <meta name="bingbot" content="noindex, nofollow, noarchive, nosnippet">
+  <meta name="referrer" content="no-referrer">
+  <title>Discrete model melody generator</title>
+  <style>
+    /* Dark theme (default). Voice colours live here too so the canvas, the panel
+       borders and the tab labels all follow the active theme. */
+    :root {
+      --bg: #0e1117;
+      --panel: #161b22;
+      --grid: #21262d;
+      --ink: #e6edf3;
+      --muted: #7d8590;
+      --accent: #4ec9b0;
+      --accent-2: #f0883e;
+      --play: #3fb950;
+      --v1: #d2a8ff;
+      --v2: #f5c84b;
+      --v3: #4ec9b0;
+    }
+
+    /* Light theme: darker, more saturated ink/voice colours so they stay legible
+       against a white panel. */
+    :root[data-theme="light"] {
+      --bg: #f6f8fa;
+      --panel: #ffffff;
+      --grid: #d0d7de;
+      --ink: #1f2328;
+      --muted: #656d76;
+      --accent: #0969da;
+      --accent-2: #bc4c00;
+      --play: #1a7f37;
+      --v1: #8250df;
+      --v2: #9a6700;
+      --v3: #0f766e;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      padding: 24px;
+      min-height: 100vh;
+    }
+
+    /* Layout container: the graph sits above the controls. */
+    #app {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .graph-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+      /* allow the canvas to shrink inside flex */
+    }
+
+    .controls-col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    #voicePanels {
+      margin: 0 10px 0 0;
+    }
+
+    .scope {
+      background: var(--panel);
+      border: 1px solid var(--grid);
+      border-radius: 8px;
+      padding: 4px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 4px;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 18px;
+      background: var(--panel);
+      border: 1px solid var(--grid);
+      border-radius: 8px;
+      padding: 18px 20px;
+    }
+
+    .ctrl {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .ctrl label {
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .ctrl label span {
+      color: var(--accent);
+    }
+
+    input[type=range] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+
+    select {
+      background: var(--bg);
+      color: var(--ink);
+      border: 1px solid var(--grid);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+
+    .row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    button {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--grid);
+      border-radius: 6px;
+      padding: 9px 18px;
+      font-family: inherit;
+      font-size: 12px;
+      letter-spacing: 1px;
+      cursor: pointer;
+      transition: border-color .15s, color .15s, background .15s;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    #playBtn.playing {
+      border-color: var(--play);
+      color: var(--play);
+    }
+
+    .voicetab.on {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .legend {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .legend b {
+      color: var(--accent);
+      font-weight: 600;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="app">
+    <div class="graph-col">
+      <div class="scope">
+        <canvas id="scope" width="1920" height="1080"></canvas>
+      </div>
+    </div>
+    <div class="controls-col">
+      <div class="row">
+        <button id="playBtn">▶ Play</button>
+        <label class="legend">Solo:
+          <select id="solo">
+            <option value="" selected>All voices</option>
+            <option value="0">V1 only</option>
+            <option value="1">V2 only</option>
+            <option value="2">V3 only</option>
+          </select>
+        </label>
+        <label class="legend">Theme:
+          <select id="theme">
+            <option value="dark" selected>Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="controls">
+        <div class="ctrl">
+          <label>Harmony</label>
+          <select id="progression">
+            <option value="major">Diatonic Maj</option>
+            <option value="minor" selected>Diatonic Natural-Min</option>
+            <option value="dorian">Diatonic Dorian</option>
+            <option value="majPent">Diatonic Maj-pentatonic</option>
+            <option value="minPent">Diatonic Min-pentatonic</option>
+            <option value="inSen">Insenpou</option>
+            <option value="hirajoshi">Hirajoshi</option>
+            <option value="maj">Major triad</option>
+            <option value="aug">Augmented</option>
+            <option value="maj7">Major 7th</option>
+            <option value="dom7">Dominant 7th</option>
+            <option value="dim7">Diminished 7th</option>
+            <option value="maj9">Major 9th</option>
+            <option value="wholetone">Whole-tone</option>
+            <option value="chroma6">Cluster</option>
+            <option value="chromatic">Chromatic (12 notes)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label>Root</label>
+          <select id="root">
+            <option value="0">C</option>
+            <option value="1">C#</option>
+            <option value="2">D</option>
+            <option value="3">D#</option>
+            <option value="4" selected>E</option>
+            <option value="5">F</option>
+            <option value="6">F#</option>
+            <option value="7">G</option>
+            <option value="8">G#</option>
+            <option value="9">A</option>
+            <option value="10">A#</option>
+            <option value="11">B</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label>Timbre</label>
+          <select id="wave">
+            <option value="piano" selected>Piano (sampled)</option>
+            <option value="piano-midi">Piano (MIDI)</option>
+            <option value="triangle">Triangle</option>
+            <option value="sine">Sine</option>
+            <option value="sawtooth">Saw</option>
+            <option value="square">Square</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label>Master volume <span id="volumeVal"></span></label>
+          <input type="range" id="volume" min="0" max="1" step="0.01" value="0.9">
+        </div>
+        <div class="ctrl">
+          <label>Pan spread <span id="panVal"></span></label>
+          <input type="range" id="pan" min="0" max="1" step="0.05" value="0.7">
+        </div>
+        <div class="ctrl">
+          <label>Tempo preset 1 (unison)</label>
+          <select id="tempoPreset1">
+            <!-- Unison presets only: V1/V2/V3 share one BPM, so the three pulses lock
+                 together. Plays simultaneously with Tempo preset 2. -->
+            <option value="">— preset —</option>
+            <option value="20,20,20">20 / 20 / 20</option>
+            <option value="40,40,40">40 / 40 / 40</option>
+            <option value="60,60,60" selected>60 / 60 / 60</option>
+            <option value="80,80,80">80 / 80 / 80</option>
+            <option value="100,100,100">100 / 100 / 100</option>
+            <option value="120,120,120">120 / 120 / 120</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label>Tempo preset 2 (drifting)</label>
+          <select id="tempoPreset2">
+            <!-- Drifting presets only: V1/V2/V3 use distinct prime-ish BPMs that never
+                 realign, so the pulses drift in and out of phase. Plays simultaneously
+                 with Tempo preset 1. -->
+            <option value="">— preset —</option>
+            <option value="13,17,23" selected>13 / 17 / 23</option>
+            <option value="17,23,31">17 / 23 / 31</option>
+            <option value="20,17,13">20 / 17 / 13</option>
+            <option value="23,29,37">23 / 29 / 37</option>
+            <option value="29,37,47">29 / 37 / 47</option>
+            <option value="37,47,59">37 / 47 / 59</option>
+            <option value="43,59,71">43 / 59 / 71</option>
+            <option value="53,67,83">53 / 67 / 83</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row">
+        <button id="voiceTab0" class="voicetab on">V1</button>
+        <button id="voiceTab1" class="voicetab">V2</button>
+        <button id="voiceTab2" class="voicetab">V3</button>
+      </div>
+
+      <div id="voicePanels"></div>
+    </div>
+  </div>
+
+  <script>
+    "use strict";
+
+    /* ---------------------------------------------------------------------------
+     * Harmony
+     *
+     * Pitch is chosen RANDOMLY within the active harmony (scale or chord). The old
+     * curve/waveform pitch source has been removed entirely; the remaining musical
+     * machinery (polytempo clocks, rests, anti-repeat, dynamics, degree shift) all
+     * operate on that random note stream.
+     * ------------------------------------------------------------------------- */
+
+    const SCALES = {
+      majPent: [0, 2, 4, 7, 9],
+      minPent: [0, 3, 5, 7, 10],
+      major: [0, 2, 4, 5, 7, 9, 11],
+      minor: [0, 2, 3, 5, 7, 8, 10],
+      // Dorian mode: a minor scale with a raised 6th. Rooted on D it gives exactly
+      // D E F G A B C (the white keys starting from D).
+      dorian: [0, 2, 3, 5, 7, 9, 10],
+      // Japanese koto-tuning pentatonics with a minor-second color.
+      inSen: [0, 1, 5, 7, 8],         // Insenpou (陰旋法)
+      hirajoshi: [0, 2, 3, 7, 8],     // Hirajoshi (平調子)
+      // Chromatic: every semitone, so all 12 pitch classes are available and no
+      // key centre is implied.
+      chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    };
+
+    // Chord-tone interval sets, relative to the chord root.
+    const CHORD_TYPES = {
+      maj: [0, 4, 7], min: [0, 3, 7], dim: [0, 3, 6], aug: [0, 4, 8],
+      dom7: [0, 4, 7, 10], maj7: [0, 4, 7, 11],
+      // Extended colors (9th folded within the octave to keep the melodic mapping ascending).
+      maj9: [0, 2, 4, 7, 11], dom9: [0, 2, 4, 7, 10],
+      // Symmetric sets: diminished 7th (stacked minor thirds) and the whole-tone
+      // scale (six notes a whole step apart) — Bartók's and Debussy's colors.
+      dim7: [0, 3, 6, 9], wholetone: [0, 2, 4, 6, 8, 10],
+      // Cluster / chromatic sets (Ligeti-style micropolyphony & tone clusters). Kept
+      // ascending within the octave so the melodic degree mapping stays monotonic.
+      clus3: [0, 1, 2], clus4: [0, 1, 2, 3], clus5: [0, 1, 2, 3, 4],
+      chroma6: [0, 1, 2, 3, 4, 5], // six-note chromatic band
+    };
+
+    // Harmony selector: the "Harmony" dropdown value is either a scale key
+    // (majPent/minPent/major/minor -> "Diatonic ..." entries, a full scale) or a
+    // chord type (maj/dom7/aug/... -> a single signature chord). In both cases the
+    // tones are rooted at the selected Root.
+    // Resolve a harmony key to its interval set (scale or chord).
+    function tonesForKey(key) {
+      if (CHORD_TYPES[key]) return CHORD_TYPES[key];
+      return SCALES[key] || SCALES.minor;
+    }
+
+    // Harmony for a voice: the interval set to draw pitches from and its root offset.
+    // Shared by all three voices.
+    function voiceHarmony() {
+      return { tones: tonesForKey(ui.progression.value), rootSemi: 0 };
+    }
+
+    // Map a degree index to a semitone within a harmony's interval set.
+    function harmonyToSemitone(idx, tones, rootSemi) {
+      const n = tones.length;
+      const oct = Math.floor(idx / n);
+      const within = ((idx % n) + n) % n;
+      return rootSemi + oct * 12 + tones[within];
+    }
+
+    // Degree -> semitone within the active harmony.
+    function degreeToSemitoneH(idx, harm) {
+      return harmonyToSemitone(idx, harm.tones, harm.rootSemi);
+    }
+
+    // Degree index of the melodic range's CENTER. Subtracting this offset puts the
+    // Root in the middle of the range instead of at the very bottom. With
+    // OCTAVE_SPAN = 2 the span becomes one octave below the Root to one above it.
+    function degreeCenterOffset(harm, octaveSpan) {
+      return Math.floor((harm.tones.length * octaveSpan) / 2);
+    }
+
+    /* ---------------------------------------------------------------------------
+     * UI state
+     * ------------------------------------------------------------------------- */
+    const ui = {};
+    ["wave",
+      "root", "pan", "volume", "solo", "progression"].forEach(id => ui[id] = document.getElementById(id));
+
+    // Specs for the per-voice controls (used to build three side-by-side panels).
+    // The Tempo slider (a common control) is injected into each panel separately.
+    const VOICE_CTRL_SPECS = [
+      { id: "restprob", label: "Rest prob", type: "range", min: 0, max: 1, step: 0.05, fmt: (x) => (+x).toFixed(2) },
+      {
+        id: "repeatmode", label: "Repeat mode", type: "select",
+        options: [["off", "Off (manual shift)"], ["antirepeat1", "Anti-repeat (±1 auto)"], ["antirepeat2", "Anti-repeat (±1–2 auto)"], ["antirepeat3", "Anti-repeat (±1–3 auto)"], ["antirepeat", "Anti-repeat (±1–4 auto)"], ["rootrepeat", "Anti-repeat except Root"]]
+      },
+      { id: "octshift", label: "Degree shift", type: "range", min: -4, max: 4, step: 1, fmt: (x) => (+x > 0 ? "+" + x : String(+x)) },
+    ];
+
+    // Base defaults shared by all voices.
+    const VOICE_DEFAULTS = { octshift: 0, repeatmode: "antirepeat1", restprob: 0 };
+    const OCTAVE_SPAN = 2; // fixed melodic span (octaves) for all voices
+
+    // One parameter set per voice.
+    const voiceParams = [0, 1, 2].map(() => {
+      const p = {};
+      for (const s of VOICE_CTRL_SPECS) p[s.id] = String(VOICE_DEFAULTS[s.id]);
+      return p;
+    });
+
+    // Read helper for a voice's numeric parameters.
+    const vNum = (v, id) => +voiceParams[v][id];
+
+    const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+    // Convert a semitone offset into a note name like "G3", relative to a root offset.
+    function noteName(semitone, rootOffset) {
+      const midi = 48 + rootOffset + semitone; // 48 = C3
+      return NOTE_NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+    }
+
+    // MIDI-style frequency: root note around C3, transposed by semitone offset.
+    function semitoneToFreq(semitone, rootOffset) {
+      const midi = 48 + rootOffset + semitone; // 48 = C3
+      return 440 * Math.pow(2, (midi - 69) / 12);
+    }
+
+    // Per-voice register: shift each voice by whole octaves so the three independent
+    // lines sit in different ranges and don't clash. V1 high, V2 mid, V3 bass.
+    const VOICE_OCTAVE_OFFSET = [2, 1, 0];
+
+    // Voice colors, shared by the visualization and the per-voice UI panel.
+    const VOICE_COLORS = ["#d2a8ff", "#f5c84b", "#4ec9b0"]; // V1, V2, V3
+
+    // Pick a random scale/chord degree within the melodic range for voice v.
+    function randomDegree() {
+      const harm = voiceHarmony();
+      const degrees = harm.tones.length * OCTAVE_SPAN; // melodic span in degrees
+      return Math.floor(Math.random() * degrees);
+    }
+
+    // Build a concrete note from a degree index and a whole-degree shift, quantized
+    // to the shared harmony + root and placed in this voice's register.
+    function noteForDegree(v, idx, shift) {
+      const root = +ui.root.value; // shared Root pitch class
+      const harm = voiceHarmony();
+      // Centered so the middle of the range is the Root.
+      const centered = idx - degreeCenterOffset(harm, OCTAVE_SPAN);
+      const semi = degreeToSemitoneH(centered + shift, harm)
+        + VOICE_OCTAVE_OFFSET[v] * 12; // per-voice register
+      return { freq: semitoneToFreq(semi, root), on: true, name: noteName(semi, root) };
+    }
+
+    /* ---------------------------------------------------------------------------
+     * Playback state
+     * ------------------------------------------------------------------------- */
+    let animRAF = null;
+    let lastFrame = 0;
+    let loopRunning = false;  // rAF active (redraw loop always runs)
+    let tempoAccums = [[0, 0, 0], [0, 0, 0]]; // [stream][voice] seconds toward next trigger
+    let beatCount = [[0, 0, 0], [0, 0, 0]];   // [stream][voice] beats elapsed, for metric accents
+    let voiceResting = [false, false, false]; // true when this voice's last trigger was a rest
+
+    // Pre-generated rest pattern per voice: a fixed-length boolean loop decided up front
+    // (instead of rolling the dice on every note). Regenerated on play and when Rest prob changes.
+    const REST_PATTERN_LEN = 64;
+    let restPattern = [[], [], []];
+    function buildRestPattern(v) {
+      const p = +voiceParams[v].restprob;
+      restPattern[v] = Array.from({ length: REST_PATTERN_LEN }, () => Math.random() < p);
+    }
+    function buildAllRestPatterns() { for (let v = 0; v < VOICES; v++) buildRestPattern(v); }
+
+    let voicePrevNote = [[null, null, null], [null, null, null]]; // [stream][voice] last sounded note (anti-repeat)
+    // Circle-overlay note flash: the note each voice last struck, and the moment
+    // that flash expires. The ring is drawn only inside this window, so it goes
+    // dark just before the next trigger.
+    let voiceFlashNote = [null, null, null];
+    let voiceFlashUntil = [0, 0, 0];
+    let fifthToken = [0, 0, 0];  // guards the delayed reset-to-manual per voice
+
+    /* ---------------------------------------------------------------------------
+     * Audio engine: each voice triggers on its own TEMPO clock, so the three voices
+     * play independent lines in polytempo.
+     * ------------------------------------------------------------------------- */
+    let audioCtx = null;
+    let masterGain = null;
+    let pianoWave = null;          // synth fallback timbre
+    let pianoBuffers = {};         // decoded piano samples keyed by "midi:velocity"
+    let isPlaying = false;         // sound on/off
+
+    // External WAV piano samples (Salamander Grand Piano sample set).
+    // Files: sounds/SalamanderGrandPiano/Samples/{note}{octave}v{velocity}.wav
+    // velocity 1..16 (16 = loudest). Only pitch classes A, C, D#, F# are recorded
+    // (one every 3 semitones); other notes are repitched from the nearest sample.
+    const PIANO_WAV_DIR = "sounds/SalamanderGrandPiano/Samples";
+    const PIANO_VEL_MIN = 1;
+    const PIANO_VEL_MAX = 16;
+    const PIANO_PRELOAD_VELOCITY = 10; // one layer per note is preloaded for instant sound
+
+    // Natural-velocity model (instead of uniform random): a smooth per-voice dynamics
+    // contour sets a base level within a narrow band, metric accents emphasize strong
+    // beats, and a tiny jitter humanizes it. Higher velocity = louder/brighter layer.
+    const VEL_BASE_LOW = 5;        // softest base velocity (narrow musical band)
+    const VEL_BASE_HIGH = 12;      // loudest base velocity
+    const VEL_ACCENT_STRONG = 3;   // boost on the downbeat (bar start)
+    const VEL_ACCENT_MED = 1;      // boost on the mid-bar beat
+    const VEL_BEATS_PER_BAR = 4;   // metric grouping for accents
+    const VEL_JITTER = 1;          // +/- humanization amount
+
+    // Recorded pitch classes -> their semitone index within an octave, plus the
+    // octaves that exist for each. MIDI = 12 * (octave + 1) + semitone.
+    const PIANO_SAMPLE_NOTES = {
+      "A": { semitone: 9, octaves: [0, 1, 2, 3, 4, 5, 6, 7] },
+      "C": { semitone: 0, octaves: [1, 2, 3, 4, 5, 6, 7, 8] },
+      "D#": { semitone: 3, octaves: [1, 2, 3, 4, 5, 6, 7] },
+      "F#": { semitone: 6, octaves: [1, 2, 3, 4, 5, 6, 7] },
+    };
+
+    // midi note -> filename stem ("A0", "C4", "D%234"); the velocity is appended at
+    // fetch time. "#" is percent-encoded so it isn't read as a URL fragment delimiter.
+    const PIANO_STEMS = (() => {
+      const stems = {};
+      for (const note in PIANO_SAMPLE_NOTES) {
+        const { semitone, octaves } = PIANO_SAMPLE_NOTES[note];
+        for (const oct of octaves) {
+          const midi = 12 * (oct + 1) + semitone;
+          stems[midi] = (note + oct).replace("#", "%23");
+        }
+      }
+      return stems;
+    })();
+
+    // Sorted list of available sampled MIDI notes, used to find the nearest sample.
+    const PIANO_SAMPLE_MIDIS = Object.keys(PIANO_STEMS).map(Number).sort((a, b) => a - b);
+
+    // Keys currently being fetched, to avoid firing duplicate requests.
+    const pianoLoading = new Set();
+
+    // Build the WAV URL for a given note + velocity layer.
+    function pianoUrl(midi, vel) {
+      return PIANO_WAV_DIR + "/" + PIANO_STEMS[midi] + "v" + vel + ".wav";
+    }
+
+    // Length of the pre-generated velocity loop, in beats, per voice.
+    const VEL_PATTERN_LEN = 64;
+    // Pre-generated per-voice velocity pattern: an array of MIDI-velocity layers
+    // (1..16) chosen up front, so both the audio engine and the visualizer can read
+    // the SAME sequence deterministically for every future beat.
+    let velocityPattern = [[], [], []];
+
+    // Smooth per-voice dynamics contour in [0, 1], as a deterministic function of
+    // the beat INDEX. Two out-of-phase sines give a slowly drifting shape so
+    // consecutive notes have correlated loudness (phrasing) instead of random jumps.
+    function beatDynContour(v, beatIndex) {
+      const t = beatIndex * 0.25 + v * 10; // per-voice phase offset
+      const s = 0.6 * Math.sin(t * 0.7) + 0.4 * Math.sin(t * 0.29 + 1.3); // in [-1, 1]
+      return (s + 1) / 2;
+    }
+
+    // Compute one velocity for voice v at the given beat index: the dynamics contour
+    // + metric accent + light jitter.
+    function computeVelocity(v, beatIndex) {
+      let vel = VEL_BASE_LOW + beatDynContour(v, beatIndex) * (VEL_BASE_HIGH - VEL_BASE_LOW);
+      const posInBar = ((beatIndex % VEL_BEATS_PER_BAR) + VEL_BEATS_PER_BAR) % VEL_BEATS_PER_BAR;
+      if (posInBar === 0) vel += VEL_ACCENT_STRONG;                       // downbeat
+      else if (posInBar === VEL_BEATS_PER_BAR / 2) vel += VEL_ACCENT_MED; // mid-bar
+      vel += (Math.random() * 2 - 1) * VEL_JITTER;                        // humanize
+      return Math.max(1, Math.min(16, Math.round(vel)));
+    }
+
+    // Build voice v's velocity loop up front. Jitter is baked in at build time so
+    // playback and visualization agree on every beat's velocity for this session.
+    function buildVelocityPattern(v) {
+      const arr = new Array(VEL_PATTERN_LEN);
+      for (let i = 0; i < VEL_PATTERN_LEN; i++) arr[i] = computeVelocity(v, i);
+      velocityPattern[v] = arr;
+    }
+    function buildAllVelocityPatterns() { for (let v = 0; v < VOICES; v++) buildVelocityPattern(v); }
+
+    // Look up the pre-generated velocity for voice v at a given beat index.
+    // Falls back to the preload layer if the pattern hasn't been built yet.
+    function velocityAt(v, beatIndex) {
+      const arr = velocityPattern[v];
+      if (!arr || !arr.length) return PIANO_PRELOAD_VELOCITY;
+      const i = ((beatIndex % arr.length) + arr.length) % arr.length;
+      return arr[i];
+    }
+
+    // Velocity layers already decoded for a given note.
+    function loadedVelocitiesFor(midi) {
+      const out = [];
+      for (let v = PIANO_VEL_MIN; v <= PIANO_VEL_MAX; v++) {
+        if (pianoBuffers[midi + ":" + v]) out.push(v);
+      }
+      return out;
+    }
+
+    // Lazily fetch + decode one (note, velocity) layer, caching it. Failures are
+    // ignored (another loaded layer covers them).
+    function ensurePianoSample(midi, vel) {
+      const key = midi + ":" + vel;
+      if (pianoBuffers[key] || pianoLoading.has(key)) return;
+      pianoLoading.add(key);
+      const url = pianoUrl(midi, vel);
+      fetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error("HTTP " + res.status + " for " + url);
+          return res.arrayBuffer();
+        })
+        .then((data) => audioCtx.decodeAudioData(data))
+        .then((buf) => { pianoBuffers[key] = buf; })
+        .catch(() => { /* leave missing; another layer covers it */ })
+        .finally(() => { pianoLoading.delete(key); });
+    }
+
+    function initAudio() {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = +ui.volume.value;
+      masterGain.connect(audioCtx.destination);
+
+      // Synth timbre used by the "Piano (MIDI)" option and until samples decode.
+      const imag = new Float32Array([0, 1, 0.6, 0.4, 0.25, 0.18, 0.12, 0.08, 0.05, 0.03]);
+      const real = new Float32Array(imag.length);
+      pianoWave = audioCtx.createPeriodicWave(real, imag);
+
+      loadPianoSamples();
+    }
+
+    // Preload one velocity layer per note so playback has sound immediately. Other
+    // velocity layers are fetched on demand the first time they're chosen.
+    function loadPianoSamples() {
+      for (const midi of PIANO_SAMPLE_MIDIS) ensurePianoSample(midi, PIANO_PRELOAD_VELOCITY);
+    }
+
+    // Play a pitched piano sample. Picks the nearest recorded note (samples are every
+    // 3 semitones, so the shift never exceeds ~1.5 semitones) and the given velocity
+    // layer. Returns false if no sample buffer is ready yet.
+    function playPianoSample(midi, time, dur, gainScale, velocity) {
+      // Nearest recorded note by pitch.
+      let nearest = -1, bestDist = Infinity;
+      for (const m of PIANO_SAMPLE_MIDIS) {
+        const dist = Math.abs(m - midi);
+        if (dist < bestDist) { bestDist = dist; nearest = m; }
+      }
+      if (nearest < 0) return false;
+
+      // Desired velocity layer for this hit; start loading it (for next time) if missing.
+      const wantVel = velocity || PIANO_PRELOAD_VELOCITY;
+      ensurePianoSample(nearest, wantVel);
+
+      // Choose a buffer to play now: the desired layer if ready; otherwise the loaded
+      // layer closest to it (smoother than random); otherwise the closest note (in
+      // pitch) that has any loaded layer. If nothing is loaded, bail out.
+      let useMidi = nearest;
+      let buf = pianoBuffers[nearest + ":" + wantVel];
+      if (!buf) {
+        let loaded = loadedVelocitiesFor(nearest);
+        if (!loaded.length) {
+          let alt = -1, altDist = Infinity;
+          for (const m of PIANO_SAMPLE_MIDIS) {
+            if (!loadedVelocitiesFor(m).length) continue;
+            const d = Math.abs(m - midi);
+            if (d < altDist) { altDist = d; alt = m; }
+          }
+          if (alt < 0) return false;
+          useMidi = alt;
+          loaded = loadedVelocitiesFor(alt);
+        }
+        // Closest loaded velocity to the desired one (keeps dynamics smooth).
+        let vbest = loaded[0], vdist = Infinity;
+        for (const vv of loaded) {
+          const d = Math.abs(vv - wantVel);
+          if (d < vdist) { vdist = d; vbest = vv; }
+        }
+        buf = pianoBuffers[useMidi + ":" + vbest];
+      }
+      if (!buf) return false;
+
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = Math.pow(2, (midi - useMidi) / 12); // semitone repitch
+
+      // Keep the sample's natural decay (resonance). Hold the level steady so the
+      // sample's own amplitude decay rings out, capped to the sample length (and a
+      // sane max), with only a gentle fade at the very end to avoid a click.
+      const env = audioCtx.createGain();
+      const peak = 1.6 * gainScale;
+      const tail = Math.min(buf.duration / src.playbackRate.value, 8); // ring as long as the sample
+      const fade = 0.25; // gentle end fade
+      env.gain.setValueAtTime(peak, time);
+      env.gain.setValueAtTime(peak, time + Math.max(0, tail - fade));
+      env.gain.exponentialRampToValueAtTime(0.0001, time + tail);
+
+      src.connect(env);
+      env.connect(makePanner());
+      src.start(time);
+      src.stop(time + tail + 0.05);
+      return true;
+    }
+
+    // Two tempo streams, one per Tempo preset dropdown. Each is a triple of per-voice
+    // BPMs (or null when that preset is unselected/inactive). Both streams play at the
+    // SAME time: every active stream drives its own V1/V2/V3 lines, so with both
+    // presets chosen there are up to six independent tempo lines sounding together.
+    const STREAMS = 2;
+    let tempoSets = [[60, 60, 60], [13, 17, 23]]; // [stream] -> [t1, t2, t3] BPM, or null if inactive
+
+    // Seconds between triggers for stream s, voice v.
+    function voiceBeat(s, v) {
+      return 60 / Math.max(1, tempoSets[s][v]);
+    }
+
+    // Apply a "a,b,c" preset string to stream s (empty string disables the stream).
+    function applyTempoPreset(s, val) {
+      if (!val) {
+        tempoSets[s] = null;
+      } else {
+        const parts = val.split(",").map(Number);
+        if (parts.length === 3 && parts.every(Number.isFinite)) tempoSets[s] = parts;
+      }
+      if (isPlaying) { stop(); start(true); } // restart to re-align, without the initial note
+    }
+
+    // Random stereo pan in [-spread, +spread] from the Pan control (per note).
+    function randomPan() {
+      const spread = +ui.pan.value; // 0 = mono center, 1 = full left/right
+      return (Math.random() * 2 - 1) * spread;
+    }
+
+    // A fresh StereoPanner with a random position, wired to the master bus. Each note
+    // gets its own, so individual notes land at random points in the stereo field.
+    function makePanner() {
+      const p = audioCtx.createStereoPanner();
+      p.pan.value = randomPan();
+      p.connect(masterGain);
+      return p;
+    }
+
+    // Play one note with a short percussive envelope (piano gets a richer decay).
+    // gainScale lets several simultaneous voices share headroom without clipping.
+    function playNote(freq, time, dur, gainScale = 1, velocity) {
+      if (!Number.isFinite(freq) || !Number.isFinite(time)) return; // safety guard
+      const wave = ui.wave.value;
+
+      // Sampled piano: play the WAV instrument only. If samples aren't loaded yet,
+      // stay silent (no synth fallback).
+      if (wave === "piano") {
+        const midi = Math.round(69 + 12 * Math.log2(freq / 440));
+        playPianoSample(midi, time, dur, gainScale, velocity);
+        return;
+      }
+
+      // Synth voices, including the selectable "Piano (MIDI)" periodic-wave timbre.
+      const isMidiPiano = wave === "piano-midi";
+      const osc = audioCtx.createOscillator();
+      const env = audioCtx.createGain();
+      if (isMidiPiano && pianoWave) osc.setPeriodicWave(pianoWave);
+      else if (isMidiPiano) osc.type = "triangle"; // before pianoWave is built
+      else osc.type = wave;
+      osc.frequency.setValueAtTime(freq, time);
+
+      const peak = (isMidiPiano ? 0.8 : 0.9) * gainScale;
+      const attack = isMidiPiano ? 0.005 : 0.01;             // piano-like: near-instant attack
+      // MIDI piano rings a little past one cell; capped to avoid pile-up at high speed.
+      const release = isMidiPiano ? Math.min(Math.max(dur * 1.4, 0.18), 0.7) : dur * 0.9;
+
+      env.gain.setValueAtTime(0, time);
+      env.gain.linearRampToValueAtTime(peak, time + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, time + release);
+
+      osc.connect(env);
+      env.connect(makePanner());
+      osc.start(time);
+      osc.stop(time + release + 0.02);
+    }
+
+    const VOICES = 3;
+
+    // Solo: -1 = all voices, otherwise the index of the only voice to show/sound.
+    function soloVoice() {
+      return ui.solo.value === "" ? -1 : +ui.solo.value;
+    }
+
+    // Set a voice's Degree shift slider + label for display (does not change the manual base).
+    function setFifthDisplay(v, val) {
+      const el = document.getElementById("octshift_" + v);
+      if (el) el.value = val;
+      const lab = document.getElementById("octshiftVal_" + v);
+      if (lab) lab.textContent = (val > 0 ? "+" + val : String(val));
+    }
+
+    // Sound one voice on one tempo stream: a single random note within the shared
+    // harmony. Each (stream, voice) runs on its own tempo clock, so all active
+    // streams sound simultaneously in polytempo.
+    function triggerVoice(s, v, dur) {
+      if (!isPlaying || !audioCtx) return;
+      if (soloVoice() >= 0 && v !== soloVoice()) return; // solo: only the selected voice sounds
+      const beatIndex = beatCount[s][v]++; // advance this stream/voice's metric position
+
+      // Rest: read the pre-generated rest pattern at this beat position (loops).
+      const rp = restPattern[v];
+      if (rp.length && rp[((beatIndex % rp.length) + rp.length) % rp.length]) { voiceResting[v] = true; return; }
+      voiceResting[v] = false;
+
+      // Random pitch degree for this note.
+      const idx = randomDegree();
+
+      // Degree shift selection for this note:
+      //  - "off":          use the manual Degree shift slider as the shift.
+      //  - "antirepeat1/2/3": shift is 0, but if the note would repeat the voice's
+      //                    previous sounded note, force a random nonzero shift within
+      //                    ±1, ±1–2 or ±1–3 degrees respectively to break it.
+      //  - "antirepeat":   same, with the widest ±1–4 range.
+      //  - "rootrepeat":   like ±1–4, EXCEPT that the Root note is allowed to
+      //                    repeat. Only the note selected in Root may sound twice in
+      //                    a row; every other repeat is still broken. This lets the
+      //                    tonic act as a recurring pedal/anchor tone.
+      const rmode = voiceParams[v].repeatmode;
+      // Maximum shift magnitude per degree-based anti-repeat mode (undefined = other mode).
+      const ANTIREPEAT_MAX = { antirepeat1: 1, antirepeat2: 2, antirepeat3: 3, antirepeat: 4, rootrepeat: 4 };
+      const maxMag = ANTIREPEAT_MAX[rmode];
+      let shift;
+      if (maxMag != null) {
+        shift = 0; // base 0 in anti-repeat modes
+        const base = noteForDegree(v, idx, 0); // note at shift 0
+        if (voicePrevNote[s][v] != null && base.name === voicePrevNote[s][v]) {
+          // Is the repeated note the Root's pitch class (e.g. "E" from "E4")?
+          const isRoot = base.name.replace(/-?\d+$/, "") === NOTE_NAMES[+ui.root.value];
+          if (!(rmode === "rootrepeat" && isRoot)) {
+            // Random nonzero shift to break the repetition. V3 uses positive shifts
+            // only (so it moves up, never down); V1/V2 use both directions.
+            const mags = [];
+            for (let m = 1; m <= maxMag; m++) {
+              mags.push(m);
+              if (v !== 2) mags.push(-m); // V3 (index 2): upward only
+            }
+            shift = mags[Math.floor(Math.random() * mags.length)];
+          }
+        }
+        setFifthDisplay(v, shift); // reflect the applied shift
+      } else {
+        shift = vNum(v, "octshift"); // manual Degree shift applies
+      }
+
+      const n = noteForDegree(v, idx, shift);
+      voicePrevNote[s][v] = n.name; // remember what actually sounded (post-shift)
+      if (n.on) {
+        playNote(n.freq, audioCtx.currentTime, dur, 0.6, velocityAt(v, beatIndex));
+        // Remember WHAT fired and FOR HOW LONG. `dur` is 90% of the beat, so the
+        // ring stays lit for that whole span and goes dark in the gap before the
+        // next trigger.
+        voiceFlashNote[v] = n.name;
+        voiceFlashUntil[v] = performance.now() + dur * 1000;
+      }
+
+      // Once the note has sounded, restore the manual Degree shift display.
+      const token = ++fifthToken[v];
+      setTimeout(() => {
+        if (fifthToken[v] === token) {
+          setFifthDisplay(v, vNum(v, "octshift"));
+          if (!isPlaying) render();
+        }
+      }, Math.max(60, dur * 1000));
+    }
+
+    function start(skipInitialTrigger) {
+      if (!audioCtx) initAudio();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      isPlaying = true;
+      tempoAccums = [[0, 0, 0], [0, 0, 0]];
+      beatCount = [[0, 0, 0], [0, 0, 0]];
+      buildAllRestPatterns(); // fix this session's rest pattern up front
+      buildAllVelocityPatterns(); // fix this session's velocity pattern up front
+      voicePrevNote = [[null, null, null], [null, null, null]]; // reset anti-repeat history
+      voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
+      const btn = document.getElementById("playBtn");
+      btn.classList.add("playing");
+      btn.textContent = "■ Stop";
+      ensureLoop();
+      // Notes begin on each stream/voice's own tempo clock (no initial burst), so
+      // pressing Play does not sound everything at once.
+      render();
+    }
+
+    function stop() {
+      isPlaying = false;
+      for (let v = 0; v < VOICES; v++) { fifthToken[v]++; setFifthDisplay(v, vNum(v, "octshift")); voiceResting[v] = false; }
+      voicePrevNote = [[null, null, null], [null, null, null]]; // clear anti-repeat history
+      voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
+      const btn = document.getElementById("playBtn");
+      btn.classList.remove("playing");
+      btn.textContent = "▶ Play";
+      ensureLoop();
+      render();
+    }
+
+    /* ---------------------------------------------------------------------------
+     * Visualization
+     *
+     * One chromatic circle per voice, side by side (V1, V2, V3). Each circle is a
+     * 12-semitone clock with the Root at the top, so the shape of the polygon
+     * connecting the scale/chord tones is directly comparable between voices and
+     * across roots. The note a voice is currently sounding is ringed.
+     * ------------------------------------------------------------------------- */
+    const canvas = document.getElementById("scope");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width, H = canvas.height;
+    const css = getComputedStyle(document.documentElement);
+    // Canvas colours are cached from the CSS custom properties. `css` is a live
+    // computed-style object, so switching themes only requires re-reading it via
+    // readThemeColors() below.
+    const C = { grid: "", accent: "", accent2: "", play: "", muted: "" };
+
+    function readThemeColors() {
+      C.grid = css.getPropertyValue("--grid").trim();
+      C.accent = css.getPropertyValue("--accent").trim();
+      C.accent2 = css.getPropertyValue("--accent-2").trim();
+      C.play = css.getPropertyValue("--play").trim();
+      C.muted = css.getPropertyValue("--muted").trim();
+      for (let v = 0; v < 3; v++) {
+        VOICE_COLORS[v] = css.getPropertyValue("--v" + (v + 1)).trim();
+      }
+    }
+
+    // Convert "#rrggbb" to "rgba(r,g,b,a)". Used to build circle colours with
+    // variable alpha, so hex strings don't need to be re-authored.
+    function hexToRgba(hex, alpha) {
+      const h = hex.replace("#", "");
+      const r = parseInt(h.substring(0, 2), 16);
+      const g = parseInt(h.substring(2, 4), 16);
+      const b = parseInt(h.substring(4, 6), 16);
+      return "rgba(" + r + "," + g + "," + b + "," + alpha + ")";
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, W, H);
+
+      // Honour solo: show only the soloed voice, otherwise all three.
+      const vis = [];
+      for (let v = 0; v < VOICES; v++) {
+        if (soloVoice() >= 0 && v !== soloVoice()) continue;
+        vis.push(v);
+      }
+      if (!vis.length) return;
+
+      const colW = W / vis.length;
+      const cy = H * 0.47;
+      const R = Math.min(colW * 0.30, H * 0.30);
+      const dotR = Math.max(4, R * 0.055);
+
+      const harm = voiceHarmony();                 // shared scale / chord tones
+      const toneSet = new Set(harm.tones.map((t) => ((t % 12) + 12) % 12));
+      const tones = [...toneSet].sort((a, b) => a - b);
+
+      // Position of semitone k (measured UP from the Root) on the circle.
+      const angleOf = (k) => (-90 + k * 30) * Math.PI / 180;
+      const posOf = (cx, k, radius) => {
+        const a = angleOf(k);
+        return [cx + radius * Math.cos(a), cy + radius * Math.sin(a)];
+      };
+
+      vis.forEach((v, i) => {
+        const cx = colW * (i + 0.5);
+        const color = VOICE_COLORS[v];
+        const rootPc = +ui.root.value; // shared Root pitch class
+
+        // Outer ring. Drawn in the muted foreground grey rather than the very dark
+        // grid colour, so it reads clearly against the dark background.
+        ctx.strokeStyle = hexToRgba(C.muted, 0.55);
+        ctx.lineWidth = Math.max(2, R * 0.012);
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Tick marks at the 12 semitone positions, so the divisions of the circle
+        // are readable even where no scale tone sits.
+        const tickLen = R * 0.05;
+        ctx.lineWidth = Math.max(1, R * 0.008);
+        for (let k = 0; k < 12; k++) {
+          const a = angleOf(k);
+          const isRoot = (k === 0);
+          ctx.strokeStyle = hexToRgba(C.muted, isRoot ? 0.9 : 0.45);
+          ctx.beginPath();
+          ctx.moveTo(cx + (R - tickLen) * Math.cos(a), cy + (R - tickLen) * Math.sin(a));
+          ctx.lineTo(cx + (R + tickLen) * Math.cos(a), cy + (R + tickLen) * Math.sin(a));
+          ctx.stroke();
+        }
+
+        // Polygon joining the tones of the active harmony: its shape IS the scale.
+        if (tones.length >= 2) {
+          ctx.beginPath();
+          tones.forEach((k, idx) => {
+            const [x, y] = posOf(cx, k, R);
+            if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.closePath();
+          ctx.fillStyle = hexToRgba(color, 0.14);
+          ctx.fill();
+          ctx.strokeStyle = hexToRgba(color, 0.65);
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        // Which semitone (from the Root) did this voice just strike?
+        // The ring appears only while the note flash is active. Rests never set a
+        // flash, and it is cleared on stop, so nothing shows when no note sounds.
+        const flashing = isPlaying && voiceFlashNote[v] != null
+          && performance.now() < voiceFlashUntil[v];
+        const pc = flashing
+          ? NOTE_NAMES.indexOf(voiceFlashNote[v].replace(/-?\d+$/, ""))
+          : -1;
+        const curK = pc >= 0 ? (((pc - rootPc) % 12) + 12) % 12 : -1;
+
+        // The 12 semitone positions, with note-name labels outside the ring.
+        ctx.font = Math.round(R * 0.15) + "px ui-monospace, Menlo, Consolas, monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let k = 0; k < 12; k++) {
+          const inScale = toneSet.has(k);
+          const [x, y] = posOf(cx, k, R);
+
+          ctx.beginPath();
+          ctx.arc(x, y, inScale ? dotR : dotR * 0.5, 0, Math.PI * 2);
+          ctx.fillStyle = inScale ? color : C.grid;
+          ctx.fill();
+
+          // Highlight the currently sounding note with a ring around its dot.
+          if (k === curK) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(x, y, dotR * 2.1, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          const [lx, ly] = posOf(cx, k, R + dotR * 3.4);
+          ctx.fillStyle = inScale ? color : C.muted;
+          ctx.fillText(NOTE_NAMES[(((rootPc + k) % 12) + 12) % 12], lx, ly);
+        }
+
+        // Voice label under the circle.
+        ctx.font = "600 " + Math.round(R * 0.20) + "px ui-monospace, Menlo, Consolas, monospace";
+        ctx.fillStyle = color;
+        ctx.fillText("V" + (v + 1), cx, cy + R + dotR * 3.4 + R * 0.30);
+      });
+    }
+
+    /* ---------------------------------------------------------------------------
+     * Loop: advance each voice's tempo clock, trigger notes, and redraw. Runs
+     * continuously so the circle visualization animates even while paused.
+     * ------------------------------------------------------------------------- */
+    function ensureLoop() {
+      if (!loopRunning) {
+        loopRunning = true;
+        lastFrame = 0;
+        animRAF = requestAnimationFrame(animLoop);
+      }
+    }
+
+    function animLoop(now) {
+      if (!loopRunning) return;
+      const dt = lastFrame ? (now - lastFrame) / 1000 : 0; // seconds since last frame
+      lastFrame = now;
+
+      // TRIGGER: every active tempo stream fires its voices on their own clocks, so
+      // both presets sound at the same time.
+      if (isPlaying) {
+        for (let s = 0; s < STREAMS; s++) {
+          if (!tempoSets[s]) continue; // stream inactive (preset unselected)
+          for (let v = 0; v < VOICES; v++) {
+            const beat = voiceBeat(s, v);
+            tempoAccums[s][v] += dt;
+            let guard = 0;
+            while (tempoAccums[s][v] >= beat && guard++ < 64) {
+              tempoAccums[s][v] -= beat;
+              triggerVoice(s, v, beat * 0.9);
+            }
+          }
+        }
+      }
+
+      render();
+      animRAF = requestAnimationFrame(animLoop);
+    }
+
+    /* ---------------------------------------------------------------------------
+     * Events
+     * ------------------------------------------------------------------------- */
+    function refreshPattern() {
+      render();
+    }
+
+    Object.values(ui).forEach(el => {
+      el.addEventListener("input", () => {
+        // Master volume applies immediately to the running audio graph.
+        if (el.id === "volume" && masterGain) {
+          masterGain.gain.setTargetAtTime(+el.value, audioCtx.currentTime, 0.01);
+        }
+        syncLabels();
+        refreshPattern();
+      });
+    });
+
+    // Build the three per-voice panels; only the active voice's panel is shown,
+    // switched via the V1/V2/V3 tabs. Each control gets a unique id "<param>_<voice>".
+    let activeVoice = 0;
+    function buildVoicePanels() {
+      const host = document.getElementById("voicePanels");
+      host.innerHTML = "";
+      for (let v = 0; v < VOICES; v++) {
+        const panel = document.createElement("div");
+        panel.className = "controls";
+        panel.id = "voicePanel_" + v;
+        panel.style.borderColor = "var(--v" + (v + 1) + ")";
+        panel.style.display = (v === activeVoice) ? "" : "none";
+
+        for (const s of VOICE_CTRL_SPECS) {
+          const ctrl = document.createElement("div");
+          ctrl.className = "ctrl";
+          const cid = s.id + "_" + v;
+          if (s.type === "select") {
+            const opts = s.options.map(([val, txt]) => {
+              // V3 (index 2) shifts upward only, so show its anti-repeat ranges with
+              // "+" instead of "±".
+              const label = (v === 2 && s.id === "repeatmode") ? txt.replace(/±/g, "+") : txt;
+              return '<option value="' + val + '"' + (val === voiceParams[v][s.id] ? " selected" : "") + '>' + label + '</option>';
+            }).join("");
+            ctrl.innerHTML = '<label>' + s.label + '</label><select id="' + cid + '">' + opts + '</select>';
+          } else {
+            ctrl.innerHTML = '<label>' + s.label + ' <span id="' + s.id + 'Val_' + v + '"></span></label>' +
+              '<input type="range" id="' + cid + '" min="' + s.min + '" max="' + s.max + '" step="' + s.step + '" value="' + voiceParams[v][s.id] + '">';
+          }
+          panel.appendChild(ctrl);
+        }
+        host.appendChild(panel);
+
+        // Wire each per-voice control to its own voice's parameters.
+        for (const s of VOICE_CTRL_SPECS) {
+          const el = document.getElementById(s.id + "_" + v);
+          el.addEventListener("input", () => {
+            voiceParams[v][s.id] = el.value;
+            if (s.id === "restprob") buildRestPattern(v);   // regenerate rest pattern
+            syncLabels();
+            refreshPattern();
+          });
+        }
+      }
+
+      // Tabs: show only the selected voice's panel.
+      for (let v = 0; v < VOICES; v++) {
+        document.getElementById("voiceTab" + v).addEventListener("click", () => {
+          activeVoice = v;
+          for (let k = 0; k < VOICES; k++) {
+            document.getElementById("voiceTab" + k).classList.toggle("on", k === v);
+            const p = document.getElementById("voicePanel_" + k);
+            if (p) p.style.display = (k === v) ? "" : "none";
+          }
+        });
+      }
+    }
+
+    // Theme switch: flip the data-theme attribute (which swaps the CSS custom
+    // properties) and re-read the colours the canvas draws with.
+    function applyTheme(mode) {
+      document.documentElement.setAttribute("data-theme", mode === "light" ? "light" : "dark");
+      readThemeColors();
+      render();
+    }
+    document.getElementById("theme").addEventListener("input", (e) => applyTheme(e.target.value));
+
+    document.getElementById("playBtn").addEventListener("click", () => {
+      isPlaying ? stop() : start();
+    });
+
+    // Wire both Tempo preset dropdowns (preset 1 = unison stream, preset 2 = drifting
+    // stream) so selecting from either applies its triple to that stream; both streams
+    // sound at the same time.
+    (function setupTempoPresets() {
+      const p1 = document.getElementById("tempoPreset1");
+      const p2 = document.getElementById("tempoPreset2");
+      p1.addEventListener("change", (e) => applyTempoPreset(0, e.target.value));
+      p2.addEventListener("change", (e) => applyTempoPreset(1, e.target.value));
+    })();
+
+    function syncLabels() {
+      document.getElementById("panVal").textContent = (+ui.pan.value).toFixed(2);
+      document.getElementById("volumeVal").textContent = (+ui.volume.value).toFixed(2);
+      // Per-voice value labels.
+      for (let v = 0; v < VOICES; v++) {
+        for (const s of VOICE_CTRL_SPECS) {
+          if (s.type === "select") continue;
+          const span = document.getElementById(s.id + "Val_" + v);
+          if (span) span.textContent = s.fmt(voiceParams[v][s.id]);
+        }
+      }
+    }
+
+    buildVoicePanels(); // create the three per-voice panels before first label sync
+    buildAllRestPatterns();
+    buildAllVelocityPatterns();
+    readThemeColors();   // populate canvas colours from the active theme
+    syncLabels();
+    render();
+    ensureLoop();        // redraw loop always runs
+  </script>
+</body>
+
+</html>
