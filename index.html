@@ -264,10 +264,6 @@
           <select id="wave">
             <option value="piano" selected>Piano (sampled)</option>
             <option value="piano-midi">Piano (MIDI)</option>
-            <option value="triangle">Triangle</option>
-            <option value="sine">Sine</option>
-            <option value="sawtooth">Saw</option>
-            <option value="square">Square</option>
           </select>
         </div>
         <div class="ctrl">
@@ -413,7 +409,7 @@
       { id: "restprob", label: "Rest prob", type: "range", min: 0, max: 1, step: 0.05, fmt: (x) => (+x).toFixed(2) },
       {
         id: "repeatmode", label: "Repeat mode", type: "select",
-        options: [["off", "Off (manual shift)"], ["antirepeat1", "Anti-repeat (±1 auto)"], ["antirepeat2", "Anti-repeat (±1–2 auto)"], ["antirepeat3", "Anti-repeat (±1–3 auto)"], ["antirepeat", "Anti-repeat (±1–4 auto)"], ["rootrepeat", "Anti-repeat except Root"]]
+        options: [["off", "Off (manual shift)"], ["antirepeat1", "Anti-repeat (±1 auto)"], ["antirepeat2", "Anti-repeat (±1–2 auto)"], ["antirepeat3", "Anti-repeat (±1–3 auto)"], ["antirepeat", "Anti-repeat (±1–4 auto)"]]
       },
       { id: "octshift", label: "Degree shift", type: "range", min: -4, max: 4, step: 1, fmt: (x) => (+x > 0 ? "+" + x : String(+x)) },
     ];
@@ -524,6 +520,9 @@
     // beats, and a tiny jitter humanizes it. Higher velocity = louder/brighter layer.
     const VEL_BASE_LOW = 5;        // softest base velocity (narrow musical band)
     const VEL_BASE_HIGH = 12;      // loudest base velocity
+    // V3 sits in the bass register, so it uses a softer band than V1/V2.
+    const VEL_BASE_LOW_V3 = 1;
+    const VEL_BASE_HIGH_V3 = 8;
     const VEL_ACCENT_STRONG = 3;   // boost on the downbeat (bar start)
     const VEL_ACCENT_MED = 1;      // boost on the mid-bar beat
     const VEL_BEATS_PER_BAR = 4;   // metric grouping for accents
@@ -582,7 +581,10 @@
     // Compute one velocity for voice v at the given beat index: the dynamics contour
     // + metric accent + light jitter.
     function computeVelocity(v, beatIndex) {
-      let vel = VEL_BASE_LOW + beatDynContour(v, beatIndex) * (VEL_BASE_HIGH - VEL_BASE_LOW);
+      // V3 (index 2) uses its own, softer base band.
+      const lo = (v === 2) ? VEL_BASE_LOW_V3 : VEL_BASE_LOW;
+      const hi = (v === 2) ? VEL_BASE_HIGH_V3 : VEL_BASE_HIGH;
+      let vel = lo + beatDynContour(v, beatIndex) * (hi - lo);
       const posInBar = ((beatIndex % VEL_BEATS_PER_BAR) + VEL_BEATS_PER_BAR) % VEL_BEATS_PER_BAR;
       if (posInBar === 0) vel += VEL_ACCENT_STRONG;                       // downbeat
       else if (posInBar === VEL_BEATS_PER_BAR / 2) vel += VEL_ACCENT_MED; // mid-bar
@@ -759,7 +761,8 @@
       return p;
     }
 
-    // Play one note with a short percussive envelope (piano gets a richer decay).
+    // Play one note. Both timbres are pianos: "piano" plays the WAV sample set, and
+    // "piano-midi" plays a synthesized periodic-wave piano.
     // gainScale lets several simultaneous voices share headroom without clipping.
     function playNote(freq, time, dur, gainScale = 1, velocity) {
       if (!Number.isFinite(freq) || !Number.isFinite(time)) return; // safety guard
@@ -773,19 +776,17 @@
         return;
       }
 
-      // Synth voices, including the selectable "Piano (MIDI)" periodic-wave timbre.
-      const isMidiPiano = wave === "piano-midi";
+      // "Piano (MIDI)": synthesized piano-like periodic wave.
       const osc = audioCtx.createOscillator();
       const env = audioCtx.createGain();
-      if (isMidiPiano && pianoWave) osc.setPeriodicWave(pianoWave);
-      else if (isMidiPiano) osc.type = "triangle"; // before pianoWave is built
-      else osc.type = wave;
+      if (pianoWave) osc.setPeriodicWave(pianoWave);
+      else osc.type = "triangle"; // before pianoWave is built
       osc.frequency.setValueAtTime(freq, time);
 
-      const peak = (isMidiPiano ? 0.8 : 0.9) * gainScale;
-      const attack = isMidiPiano ? 0.005 : 0.01;             // piano-like: near-instant attack
-      // MIDI piano rings a little past one cell; capped to avoid pile-up at high speed.
-      const release = isMidiPiano ? Math.min(Math.max(dur * 1.4, 0.18), 0.7) : dur * 0.9;
+      const peak = 0.8 * gainScale;
+      const attack = 0.005;                                    // piano-like: near-instant attack
+      // Rings a little past one cell; capped to avoid pile-up at high speed.
+      const release = Math.min(Math.max(dur * 1.4, 0.18), 0.7);
 
       env.gain.setValueAtTime(0, time);
       env.gain.linearRampToValueAtTime(peak, time + attack);
@@ -834,31 +835,23 @@
       //                    previous sounded note, force a random nonzero shift within
       //                    ±1, ±1–2 or ±1–3 degrees respectively to break it.
       //  - "antirepeat":   same, with the widest ±1–4 range.
-      //  - "rootrepeat":   like ±1–4, EXCEPT that the Root note is allowed to
-      //                    repeat. Only the note selected in Root may sound twice in
-      //                    a row; every other repeat is still broken. This lets the
-      //                    tonic act as a recurring pedal/anchor tone.
       const rmode = voiceParams[v].repeatmode;
-      // Maximum shift magnitude per degree-based anti-repeat mode (undefined = other mode).
-      const ANTIREPEAT_MAX = { antirepeat1: 1, antirepeat2: 2, antirepeat3: 3, antirepeat: 4, rootrepeat: 4 };
+      // Maximum shift magnitude per anti-repeat mode (undefined = "off").
+      const ANTIREPEAT_MAX = { antirepeat1: 1, antirepeat2: 2, antirepeat3: 3, antirepeat: 4 };
       const maxMag = ANTIREPEAT_MAX[rmode];
       let shift;
       if (maxMag != null) {
         shift = 0; // base 0 in anti-repeat modes
         const base = noteForDegree(v, idx, 0); // note at shift 0
         if (voicePrevNote[s][v] != null && base.name === voicePrevNote[s][v]) {
-          // Is the repeated note the Root's pitch class (e.g. "E" from "E4")?
-          const isRoot = base.name.replace(/-?\d+$/, "") === NOTE_NAMES[+ui.root.value];
-          if (!(rmode === "rootrepeat" && isRoot)) {
-            // Random nonzero shift to break the repetition. V3 uses positive shifts
-            // only (so it moves up, never down); V1/V2 use both directions.
-            const mags = [];
-            for (let m = 1; m <= maxMag; m++) {
-              mags.push(m);
-              if (v !== 2) mags.push(-m); // V3 (index 2): upward only
-            }
-            shift = mags[Math.floor(Math.random() * mags.length)];
+          // Random nonzero shift to break the repetition. V3 uses positive shifts
+          // only (so it moves up, never down); V1/V2 use both directions.
+          const mags = [];
+          for (let m = 1; m <= maxMag; m++) {
+            mags.push(m);
+            if (v !== 2) mags.push(-m); // V3 (index 2): upward only
           }
+          shift = mags[Math.floor(Math.random() * mags.length)];
         }
         setFifthDisplay(v, shift); // reflect the applied shift
       } else {
