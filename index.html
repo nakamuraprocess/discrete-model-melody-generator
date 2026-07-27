@@ -281,10 +281,18 @@
                  together. Plays simultaneously with Tempo preset 2. -->
             <option value="">— preset —</option>
             <option value="20,20,20">20 / 20 / 20</option>
+            <option value="0,40,40">0 / 40 / 40</option>
             <option value="40,40,40">40 / 40 / 40</option>
-            <option value="60,60,60" selected>60 / 60 / 60</option>
+            <option value="0,0,60">0 / 0 / 60</option>
+            <option value="0,60,60" selected>0 / 60 / 60</option>
+            <option value="60,0,0">60 / 0 / 0</option>
+            <option value="60,0,60">60 / 0 / 60</option>
+            <option value="60,60,0">60 / 60 / 0</option>
+            <option value="60,60,60">60 / 60 / 60</option>
+            <option value="0,80,80">0 / 80 / 80</option>
             <option value="80,80,80">80 / 80 / 80</option>
             <option value="100,100,100">100 / 100 / 100</option>
+            <option value="0,120,120">0 / 120 / 120</option>
             <option value="120,120,120">120 / 120 / 120</option>
           </select>
         </div>
@@ -414,14 +422,19 @@
       { id: "octshift", label: "Degree shift", type: "range", min: -4, max: 4, step: 1, fmt: (x) => (+x > 0 ? "+" + x : String(+x)) },
     ];
 
-    // Base defaults shared by all voices.
+    // Base defaults shared by all voices, with per-voice overrides applied after.
     const VOICE_DEFAULTS = { octshift: 0, repeatmode: "antirepeat1", restprob: 0 };
+    // Per-voice overrides, keyed by voice index. V3 gets the widest anti-repeat range.
+    const VOICE_DEFAULT_OVERRIDES = { 2: { repeatmode: "antirepeat" } };
     const OCTAVE_SPAN = 2; // fixed melodic span (octaves) for all voices
 
     // One parameter set per voice.
-    const voiceParams = [0, 1, 2].map(() => {
+    const voiceParams = [0, 1, 2].map((v) => {
       const p = {};
-      for (const s of VOICE_CTRL_SPECS) p[s.id] = String(VOICE_DEFAULTS[s.id]);
+      const over = VOICE_DEFAULT_OVERRIDES[v] || {};
+      for (const s of VOICE_CTRL_SPECS) {
+        p[s.id] = String(s.id in over ? over[s.id] : VOICE_DEFAULTS[s.id]);
+      }
       return p;
     });
 
@@ -488,7 +501,10 @@
     }
     function buildAllRestPatterns() { for (let v = 0; v < VOICES; v++) buildRestPattern(v); }
 
-    let voicePrevNote = [[null, null, null], [null, null, null]]; // [stream][voice] last sounded note (anti-repeat)
+    // Last sounded note name per voice, SHARED across both tempo streams: whichever
+    // stream sounds a note updates it, and both compare against it. This makes
+    // anti-repeat act on the voice's combined output rather than per stream.
+    let voicePrevNote = [null, null, null];
     // Circle-overlay note flash: the note each voice last struck, and the moment
     // that flash expires. The ring is drawn only inside this window, so it goes
     // dark just before the next trigger.
@@ -728,11 +744,17 @@
     // SAME time: every active stream drives its own V1/V2/V3 lines, so with both
     // presets chosen there are up to six independent tempo lines sounding together.
     const STREAMS = 2;
-    let tempoSets = [[60, 60, 60], [13, 17, 23]]; // [stream] -> [t1, t2, t3] BPM, or null if inactive
+    let tempoSets = [[0, 60, 60], [13, 17, 23]]; // [stream] -> [t1, t2, t3] BPM, or null if inactive
 
-    // Seconds between triggers for stream s, voice v.
+    // Seconds between triggers for stream s, voice v. A BPM of 0 means the voice is
+    // silent on this stream; callers check voiceSilent() before using the interval.
     function voiceBeat(s, v) {
       return 60 / Math.max(1, tempoSets[s][v]);
+    }
+
+    // True when stream s should not sound voice v at all (BPM 0 in the preset).
+    function voiceSilent(s, v) {
+      return !(tempoSets[s][v] > 0);
     }
 
     // Apply a "a,b,c" preset string to stream s (empty string disables the stream).
@@ -843,7 +865,7 @@
       if (maxMag != null) {
         shift = 0; // base 0 in anti-repeat modes
         const base = noteForDegree(v, idx, 0); // note at shift 0
-        if (voicePrevNote[s][v] != null && base.name === voicePrevNote[s][v]) {
+        if (voicePrevNote[v] != null && base.name === voicePrevNote[v]) {
           // Random nonzero shift to break the repetition. V3 uses positive shifts
           // only (so it moves up, never down); V1/V2 use both directions.
           const mags = [];
@@ -859,7 +881,7 @@
       }
 
       const n = noteForDegree(v, idx, shift);
-      voicePrevNote[s][v] = n.name; // remember what actually sounded (post-shift)
+      voicePrevNote[v] = n.name; // remember what actually sounded (shared across streams)
       if (n.on) {
         playNote(n.freq, audioCtx.currentTime, dur, 0.6, velocityAt(v, beatIndex));
         // Remember WHAT fired and FOR HOW LONG. `dur` is 90% of the beat, so the
@@ -887,7 +909,7 @@
       beatCount = [[0, 0, 0], [0, 0, 0]];
       buildAllRestPatterns(); // fix this session's rest pattern up front
       buildAllVelocityPatterns(); // fix this session's velocity pattern up front
-      voicePrevNote = [[null, null, null], [null, null, null]]; // reset anti-repeat history
+      voicePrevNote = [null, null, null]; // reset anti-repeat history
       voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
       const btn = document.getElementById("playBtn");
       btn.classList.add("playing");
@@ -901,7 +923,7 @@
     function stop() {
       isPlaying = false;
       for (let v = 0; v < VOICES; v++) { fifthToken[v]++; setFifthDisplay(v, vNum(v, "octshift")); voiceResting[v] = false; }
-      voicePrevNote = [[null, null, null], [null, null, null]]; // clear anti-repeat history
+      voicePrevNote = [null, null, null]; // clear anti-repeat history
       voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
       const btn = document.getElementById("playBtn");
       btn.classList.remove("playing");
@@ -1084,6 +1106,7 @@
         for (let s = 0; s < STREAMS; s++) {
           if (!tempoSets[s]) continue; // stream inactive (preset unselected)
           for (let v = 0; v < VOICES; v++) {
+            if (voiceSilent(s, v)) continue; // BPM 0: this voice doesn't play on this stream
             const beat = voiceBeat(s, v);
             tempoAccums[s][v] += dt;
             let guard = 0;
