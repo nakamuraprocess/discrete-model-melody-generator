@@ -95,6 +95,10 @@
       display: block;
       width: 100%;
       height: auto;
+      /* Keep tall (9:16) canvases from running far past the viewport. */
+      max-height: calc(100vh - 80px);
+      object-fit: contain;
+      margin: 0 auto;
       border-radius: 4px;
     }
 
@@ -218,6 +222,12 @@
             <option value="light">Light</option>
           </select>
         </label>
+        <label class="legend">Aspect:
+          <select id="aspect">
+            <option value="landscape" selected>landscape</option>
+            <option value="portrait">portrait</option>
+          </select>
+        </label>
       </div>
 
       <div class="controls">
@@ -281,18 +291,10 @@
                  together. Plays simultaneously with Tempo preset 2. -->
             <option value="">— preset —</option>
             <option value="20,20,20">20 / 20 / 20</option>
-            <option value="0,40,40">0 / 40 / 40</option>
             <option value="40,40,40">40 / 40 / 40</option>
-            <option value="0,0,60">0 / 0 / 60</option>
-            <option value="0,60,60" selected>0 / 60 / 60</option>
-            <option value="60,0,0">60 / 0 / 0</option>
-            <option value="60,0,60">60 / 0 / 60</option>
-            <option value="60,60,0">60 / 60 / 0</option>
-            <option value="60,60,60">60 / 60 / 60</option>
-            <option value="0,80,80">0 / 80 / 80</option>
+            <option value="60,60,60" selected>60 / 60 / 60</option>
             <option value="80,80,80">80 / 80 / 80</option>
             <option value="100,100,100">100 / 100 / 100</option>
-            <option value="0,120,120">0 / 120 / 120</option>
             <option value="120,120,120">120 / 120 / 120</option>
           </select>
         </div>
@@ -414,7 +416,8 @@
     // Specs for the per-voice controls (used to build three side-by-side panels).
     // The Tempo slider (a common control) is injected into each panel separately.
     const VOICE_CTRL_SPECS = [
-      { id: "restprob", label: "Rest prob", type: "range", min: 0, max: 1, step: 0.05, fmt: (x) => (+x).toFixed(2) },
+      { id: "restprob0", label: "Rest prob 1", type: "range", min: 0, max: 1, step: 0.05, fmt: (x) => (+x).toFixed(2) },
+      { id: "restprob1", label: "Rest prob 2", type: "range", min: 0, max: 1, step: 0.05, fmt: (x) => (+x).toFixed(2) },
       {
         id: "repeatmode", label: "Repeat mode", type: "select",
         options: [["off", "Off (manual shift)"], ["antirepeat1", "Anti-repeat (±1 auto)"], ["antirepeat2", "Anti-repeat (±1–2 auto)"], ["antirepeat3", "Anti-repeat (±1–3 auto)"], ["antirepeat", "Anti-repeat (±1–4 auto)"]]
@@ -423,7 +426,7 @@
     ];
 
     // Base defaults shared by all voices, with per-voice overrides applied after.
-    const VOICE_DEFAULTS = { octshift: 0, repeatmode: "antirepeat1", restprob: 0 };
+    const VOICE_DEFAULTS = { octshift: 0, repeatmode: "antirepeat1", restprob0: 0, restprob1: 0 };
     // Per-voice overrides, keyed by voice index. V3 gets the widest anti-repeat range.
     const VOICE_DEFAULT_OVERRIDES = { 2: { repeatmode: "antirepeat" } };
     const OCTAVE_SPAN = 2; // fixed melodic span (octaves) for all voices
@@ -491,20 +494,25 @@
     let beatCount = [[0, 0, 0], [0, 0, 0]];   // [stream][voice] beats elapsed, for metric accents
     let voiceResting = [false, false, false]; // true when this voice's last trigger was a rest
 
-    // Pre-generated rest pattern per voice: a fixed-length boolean loop decided up front
-    // (instead of rolling the dice on every note). Regenerated on play and when Rest prob changes.
+    // Pre-generated rest pattern per stream and voice: a fixed-length boolean loop
+    // decided up front (instead of rolling the dice on every note). Each tempo stream
+    // has its own Rest prob, so the two streams rest independently. Regenerated on
+    // play and when the matching Rest prob slider changes.
     const REST_PATTERN_LEN = 64;
-    let restPattern = [[], [], []];
-    function buildRestPattern(v) {
-      const p = +voiceParams[v].restprob;
-      restPattern[v] = Array.from({ length: REST_PATTERN_LEN }, () => Math.random() < p);
+    let restPattern = [[[], [], []], [[], [], []]];
+    function buildRestPattern(s, v) {
+      const p = +voiceParams[v]["restprob" + s];
+      restPattern[s][v] = Array.from({ length: REST_PATTERN_LEN }, () => Math.random() < p);
     }
-    function buildAllRestPatterns() { for (let v = 0; v < VOICES; v++) buildRestPattern(v); }
+    function buildAllRestPatterns() {
+      for (let s = 0; s < STREAMS; s++) {
+        for (let v = 0; v < VOICES; v++) buildRestPattern(s, v);
+      }
+    }
 
-    // Last sounded note name per voice, SHARED across both tempo streams: whichever
-    // stream sounds a note updates it, and both compare against it. This makes
-    // anti-repeat act on the voice's combined output rather than per stream.
-    let voicePrevNote = [null, null, null];
+    // Last sounded note name, tracked independently per tempo stream and voice, so
+    // each stream's anti-repeat only compares against its own previous note.
+    let voicePrevNote = [[null, null, null], [null, null, null]];
     // Circle-overlay note flash: the note each voice last struck, and the moment
     // that flash expires. The ring is drawn only inside this window, so it goes
     // dark just before the next trigger.
@@ -744,17 +752,11 @@
     // SAME time: every active stream drives its own V1/V2/V3 lines, so with both
     // presets chosen there are up to six independent tempo lines sounding together.
     const STREAMS = 2;
-    let tempoSets = [[0, 60, 60], [13, 17, 23]]; // [stream] -> [t1, t2, t3] BPM, or null if inactive
+    let tempoSets = [[60, 60, 60], [13, 17, 23]]; // [stream] -> [t1, t2, t3] BPM, or null if inactive
 
-    // Seconds between triggers for stream s, voice v. A BPM of 0 means the voice is
-    // silent on this stream; callers check voiceSilent() before using the interval.
+    // Seconds between triggers for stream s, voice v.
     function voiceBeat(s, v) {
       return 60 / Math.max(1, tempoSets[s][v]);
-    }
-
-    // True when stream s should not sound voice v at all (BPM 0 in the preset).
-    function voiceSilent(s, v) {
-      return !(tempoSets[s][v] > 0);
     }
 
     // Apply a "a,b,c" preset string to stream s (empty string disables the stream).
@@ -844,7 +846,7 @@
       const beatIndex = beatCount[s][v]++; // advance this stream/voice's metric position
 
       // Rest: read the pre-generated rest pattern at this beat position (loops).
-      const rp = restPattern[v];
+      const rp = restPattern[s][v];
       if (rp.length && rp[((beatIndex % rp.length) + rp.length) % rp.length]) { voiceResting[v] = true; return; }
       voiceResting[v] = false;
 
@@ -865,7 +867,7 @@
       if (maxMag != null) {
         shift = 0; // base 0 in anti-repeat modes
         const base = noteForDegree(v, idx, 0); // note at shift 0
-        if (voicePrevNote[v] != null && base.name === voicePrevNote[v]) {
+        if (voicePrevNote[s][v] != null && base.name === voicePrevNote[s][v]) {
           // Random nonzero shift to break the repetition. V3 uses positive shifts
           // only (so it moves up, never down); V1/V2 use both directions.
           const mags = [];
@@ -881,7 +883,7 @@
       }
 
       const n = noteForDegree(v, idx, shift);
-      voicePrevNote[v] = n.name; // remember what actually sounded (shared across streams)
+      voicePrevNote[s][v] = n.name; // remember what sounded (per stream, post-shift)
       if (n.on) {
         playNote(n.freq, audioCtx.currentTime, dur, 0.6, velocityAt(v, beatIndex));
         // Remember WHAT fired and FOR HOW LONG. `dur` is 90% of the beat, so the
@@ -909,7 +911,7 @@
       beatCount = [[0, 0, 0], [0, 0, 0]];
       buildAllRestPatterns(); // fix this session's rest pattern up front
       buildAllVelocityPatterns(); // fix this session's velocity pattern up front
-      voicePrevNote = [null, null, null]; // reset anti-repeat history
+      voicePrevNote = [[null, null, null], [null, null, null]]; // reset anti-repeat history
       voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
       const btn = document.getElementById("playBtn");
       btn.classList.add("playing");
@@ -923,7 +925,7 @@
     function stop() {
       isPlaying = false;
       for (let v = 0; v < VOICES; v++) { fifthToken[v]++; setFifthDisplay(v, vNum(v, "octshift")); voiceResting[v] = false; }
-      voicePrevNote = [null, null, null]; // clear anti-repeat history
+      voicePrevNote = [[null, null, null], [null, null, null]]; // clear anti-repeat history
       voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
       const btn = document.getElementById("playBtn");
       btn.classList.remove("playing");
@@ -942,7 +944,7 @@
      * ------------------------------------------------------------------------- */
     const canvas = document.getElementById("scope");
     const ctx = canvas.getContext("2d");
-    const W = canvas.width, H = canvas.height;
+    let W = canvas.width, H = canvas.height;
     const css = getComputedStyle(document.documentElement);
     // Canvas colours are cached from the CSS custom properties. `css` is a live
     // computed-style object, so switching themes only requires re-reading it via
@@ -981,9 +983,13 @@
       }
       if (!vis.length) return;
 
-      const colW = W / vis.length;
-      const cy = H * 0.47;
-      const R = Math.min(colW * 0.30, H * 0.30);
+      // Layout: circles sit side by side in landscape, stacked vertically in
+      // portrait. `slot` is the size of each voice's cell along the stacking axis.
+      const portrait = (canvas.height > canvas.width);
+      const slot = (portrait ? H : W) / vis.length;
+      // Radius is bounded by the cell along the stacking axis and by the other axis.
+      const cross = portrait ? W : H;
+      const R = Math.min(slot * 0.30, cross * 0.30);
       const dotR = Math.max(4, R * 0.055);
 
       const harm = voiceHarmony();                 // shared scale / chord tones
@@ -992,13 +998,21 @@
 
       // Position of semitone k (measured UP from the Root) on the circle.
       const angleOf = (k) => (-90 + k * 30) * Math.PI / 180;
-      const posOf = (cx, k, radius) => {
+      const posOf = (cx, cy, k, radius) => {
         const a = angleOf(k);
         return [cx + radius * Math.cos(a), cy + radius * Math.sin(a)];
       };
 
       vis.forEach((v, i) => {
-        const cx = colW * (i + 0.5);
+        // Step along the stacking axis; stay centred on the other one. In portrait the
+        // even spacing is pulled slightly toward the centre so the top and bottom
+        // circles sit closer in rather than hugging the canvas edges.
+        const PORTRAIT_SPREAD = 0.88; // 1 = even spacing, lower = more centred
+        const evenY = slot * (i + 0.5);
+        const cx = portrait ? W * 0.5 : slot * (i + 0.5);
+        const cy = portrait
+          ? H * 0.5 + (evenY - H * 0.5) * PORTRAIT_SPREAD
+          : H * 0.47;
         const color = VOICE_COLORS[v];
         const rootPc = +ui.root.value; // shared Root pitch class
 
@@ -1028,7 +1042,7 @@
         if (tones.length >= 2) {
           ctx.beginPath();
           tones.forEach((k, idx) => {
-            const [x, y] = posOf(cx, k, R);
+            const [x, y] = posOf(cx, cy, k, R);
             if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
           });
           ctx.closePath();
@@ -1055,7 +1069,7 @@
         ctx.textBaseline = "middle";
         for (let k = 0; k < 12; k++) {
           const inScale = toneSet.has(k);
-          const [x, y] = posOf(cx, k, R);
+          const [x, y] = posOf(cx, cy, k, R);
 
           ctx.beginPath();
           ctx.arc(x, y, inScale ? dotR : dotR * 0.5, 0, Math.PI * 2);
@@ -1071,15 +1085,16 @@
             ctx.stroke();
           }
 
-          const [lx, ly] = posOf(cx, k, R + dotR * 3.4);
+          const [lx, ly] = posOf(cx, cy, k, R + dotR * 3.4);
           ctx.fillStyle = inScale ? color : C.muted;
           ctx.fillText(NOTE_NAMES[(((rootPc + k) % 12) + 12) % 12], lx, ly);
         }
 
-        // Voice label under the circle.
+        // Voice label: centred inside the circle in portrait (where vertical space
+        // between stacked circles is tight), under the circle in landscape.
         ctx.font = "600 " + Math.round(R * 0.20) + "px ui-monospace, Menlo, Consolas, monospace";
         ctx.fillStyle = color;
-        ctx.fillText("V" + (v + 1), cx, cy + R + dotR * 3.4 + R * 0.30);
+        ctx.fillText("V" + (v + 1), cx, portrait ? cy : cy + R + dotR * 3.4 + R * 0.30);
       });
     }
 
@@ -1106,7 +1121,6 @@
         for (let s = 0; s < STREAMS; s++) {
           if (!tempoSets[s]) continue; // stream inactive (preset unselected)
           for (let v = 0; v < VOICES; v++) {
-            if (voiceSilent(s, v)) continue; // BPM 0: this voice doesn't play on this stream
             const beat = voiceBeat(s, v);
             tempoAccums[s][v] += dt;
             let guard = 0;
@@ -1178,7 +1192,8 @@
           const el = document.getElementById(s.id + "_" + v);
           el.addEventListener("input", () => {
             voiceParams[v][s.id] = el.value;
-            if (s.id === "restprob") buildRestPattern(v);   // regenerate rest pattern
+            if (s.id === "restprob0") buildRestPattern(0, v); // regenerate stream 1's rests
+            if (s.id === "restprob1") buildRestPattern(1, v); // regenerate stream 2's rests
             syncLabels();
             refreshPattern();
           });
@@ -1206,6 +1221,19 @@
       render();
     }
     document.getElementById("theme").addEventListener("input", (e) => applyTheme(e.target.value));
+
+    // Aspect switch: swap the canvas backing size between 16:9 and 9:16. The CSS keeps
+    // the element at 100% width with auto height, so the drawn ratio follows.
+    function applyAspect(mode) {
+      const portrait = (mode === "portrait");
+      canvas.width = portrait ? 1080 : 1920;
+      canvas.height = portrait ? 1920 : 1080;
+      W = canvas.width; H = canvas.height;
+      // Resizing a canvas resets its context state, so re-read the theme colours.
+      readThemeColors();
+      render();
+    }
+    document.getElementById("aspect").addEventListener("input", (e) => applyAspect(e.target.value));
 
     document.getElementById("playBtn").addEventListener("click", () => {
       isPlaying ? stop() : start();
