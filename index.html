@@ -82,6 +82,9 @@
 
     #voicePanels {
       margin: 0 10px 0 0;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
     }
 
     .scope {
@@ -179,11 +182,6 @@
     #playBtn.playing {
       border-color: var(--play);
       color: var(--play);
-    }
-
-    .voicetab.on {
-      border-color: var(--accent);
-      color: var(--accent);
     }
 
     .legend {
@@ -315,12 +313,6 @@
             <option value="53,67,83">53 / 67 / 83</option>
           </select>
         </div>
-      </div>
-
-      <div class="row">
-        <button id="voiceTab0" class="voicetab on">V1</button>
-        <button id="voiceTab1" class="voicetab">V2</button>
-        <button id="voiceTab2" class="voicetab">V3</button>
       </div>
 
       <div id="voicePanels"></div>
@@ -487,7 +479,11 @@
     let lastFrame = 0;
     let loopRunning = false;  // rAF active (redraw loop always runs)
     let tempoAccums = [[0, 0, 0], [0, 0, 0]]; // [stream][voice] seconds toward next trigger
-    let beatCount = [[0, 0, 0], [0, 0, 0]];   // [stream][voice] beats elapsed, for metric accents
+    let beatCount = [[0, 0, 0], [0, 0, 0]];   // [stream][voice] trigger count, for rest-pattern position
+    // Count of notes that actually SOUNDED (rests excluded) per stream/voice. Velocity
+    // is indexed by this so both streams' k-th sounded note gets the SAME velocity,
+    // regardless of each stream's own rest pattern.
+    let soundedCount = [[0, 0, 0], [0, 0, 0]];
 
     // Pre-generated rest pattern per stream and voice: a fixed-length boolean loop
     // decided up front (instead of rolling the dice on every note). Each tempo stream
@@ -865,7 +861,7 @@
       const n = noteForDegree(v, idx, shift);
       voicePrevNote[s][v] = n.name; // remember what sounded (per stream, post-shift)
       if (n.on) {
-        playNote(n.freq, audioCtx.currentTime, dur, 0.6, velocityAt(v, beatIndex));
+        playNote(n.freq, audioCtx.currentTime, dur, 0.6, velocityAt(v, soundedCount[s][v]++));
         // Remember WHAT fired and FOR HOW LONG. `dur` is 90% of the beat, so the
         // ring stays lit for that whole span and goes dark in the gap before the
         // next trigger.
@@ -887,6 +883,7 @@
       isPlaying = true;
       tempoAccums = [[0, 0, 0], [0, 0, 0]];
       beatCount = [[0, 0, 0], [0, 0, 0]];
+      soundedCount = [[0, 0, 0], [0, 0, 0]];
       buildAllRestPatterns(); // fix this session's rest pattern up front
       buildAllVelocityPatterns(); // fix this session's velocity pattern up front
       voicePrevNote = [[null, null, null], [null, null, null]]; // reset anti-repeat history
@@ -1148,8 +1145,8 @@
     });
 
     // Build the three per-voice panels; only the active voice's panel is shown,
-    // switched via the V1/V2/V3 tabs. Each control gets a unique id "<param>_<voice>".
-    let activeVoice = 0;
+    // Build the three per-voice panels; all three are shown at once, each headed by
+    // its voice label. Each control gets a unique id "<param>_<voice>".
     function buildVoicePanels() {
       const host = document.getElementById("voicePanels");
       host.innerHTML = "";
@@ -1158,7 +1155,12 @@
         panel.className = "controls";
         panel.id = "voicePanel_" + v;
         panel.style.borderColor = "var(--v" + (v + 1) + ")";
-        panel.style.display = (v === activeVoice) ? "" : "none";
+
+        // Voice heading inside the panel.
+        const head = document.createElement("div");
+        head.className = "ctrl";
+        head.innerHTML = '<label style="color:var(--v' + (v + 1) + ');font-weight:600">V' + (v + 1) + '</label>';
+        panel.appendChild(head);
 
         for (const s of VOICE_CTRL_SPECS) {
           const ctrl = document.createElement("div");
@@ -1194,18 +1196,6 @@
             refreshPattern();
           });
         }
-      }
-
-      // Tabs: show only the selected voice's panel.
-      for (let v = 0; v < VOICES; v++) {
-        document.getElementById("voiceTab" + v).addEventListener("click", () => {
-          activeVoice = v;
-          for (let k = 0; k < VOICES; k++) {
-            document.getElementById("voiceTab" + k).classList.toggle("on", k === v);
-            const p = document.getElementById("voicePanel_" + k);
-            if (p) p.style.display = (k === v) ? "" : "none";
-          }
-        });
       }
     }
 
