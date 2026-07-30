@@ -25,9 +25,9 @@
       --accent: #4ec9b0;
       --accent-2: #f0883e;
       --play: #3fb950;
-      --v1: #d2a8ff;
+      --v1: #4ec9b0;
       --v2: #f5c84b;
-      --v3: #4ec9b0;
+      --v3: #d2a8ff;
     }
 
     /* Light theme: darker, more saturated ink/voice colours so they stay legible
@@ -41,9 +41,9 @@
       --accent: #0969da;
       --accent-2: #bc4c00;
       --play: #1a7f37;
-      --v1: #8250df;
+      --v1: #0f766e;
       --v2: #9a6700;
-      --v3: #0f766e;
+      --v3: #8250df;
     }
 
     * {
@@ -282,7 +282,7 @@
         </div>
         <div class="ctrl">
           <label>Pan spread <span id="panVal"></span></label>
-          <input type="range" id="pan" min="0" max="1" step="0.05" value="0.7">
+          <input type="range" id="pan" min="0" max="1" step="0.05" value="0.9">
         </div>
         <div class="ctrl">
           <label>Tempo preset 1 (unison)</label>
@@ -420,15 +420,15 @@
       { id: "restprob1", label: "Rest prob 2", type: "range", min: 0, max: 1, step: 0.05, fmt: (x) => (+x).toFixed(2) },
       {
         id: "repeatmode", label: "Repeat mode", type: "select",
-        options: [["off", "Off (manual shift)"], ["antirepeat1", "Anti-repeat (±1 auto)"], ["antirepeat2", "Anti-repeat (±1–2 auto)"], ["antirepeat3", "Anti-repeat (±1–3 auto)"], ["antirepeat", "Anti-repeat (±1–4 auto)"]]
+        options: [["antirepeat1", "Anti-repeat (±1)"], ["antirepeat2", "Anti-repeat (±1–2)"], ["antirepeat3", "Anti-repeat (±1–3)"], ["antirepeat", "Anti-repeat (±1–4)"]]
       },
-      { id: "octshift", label: "Degree shift", type: "range", min: -4, max: 4, step: 1, fmt: (x) => (+x > 0 ? "+" + x : String(+x)) },
     ];
 
     // Base defaults shared by all voices, with per-voice overrides applied after.
-    const VOICE_DEFAULTS = { octshift: 0, repeatmode: "antirepeat1", restprob0: 0, restprob1: 0 };
-    // Per-voice overrides, keyed by voice index. V3 gets the widest anti-repeat range.
-    const VOICE_DEFAULT_OVERRIDES = { 2: { repeatmode: "antirepeat" } };
+    const VOICE_DEFAULTS = { repeatmode: "antirepeat1", restprob0: 0, restprob1: 0 };
+    // Per-voice default-value overrides, keyed by voice index (none currently; all
+    // voices default to the base repeatmode "antirepeat1").
+    const VOICE_DEFAULT_OVERRIDES = {};
     const OCTAVE_SPAN = 2; // fixed melodic span (octaves) for all voices
 
     // One parameter set per voice.
@@ -440,9 +440,6 @@
       }
       return p;
     });
-
-    // Read helper for a voice's numeric parameters.
-    const vNum = (v, id) => +voiceParams[v][id];
 
     const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -458,12 +455,11 @@
       return 440 * Math.pow(2, (midi - 69) / 12);
     }
 
-    // Per-voice register: shift each voice by whole octaves so the three independent
-    // lines sit in different ranges and don't clash. V1 high, V2 mid, V3 bass.
-    const VOICE_OCTAVE_OFFSET = [2, 1, 0];
+    // Per-voice register: V1 low, V2 mid, V3 high.
+    const VOICE_OCTAVE_OFFSET = [0, 1, 2];
 
     // Voice colors, shared by the visualization and the per-voice UI panel.
-    const VOICE_COLORS = ["#d2a8ff", "#f5c84b", "#4ec9b0"]; // V1, V2, V3
+    const VOICE_COLORS = ["#4ec9b0", "#f5c84b", "#d2a8ff"]; // V1, V2, V3
 
     // Pick a random scale/chord degree within the melodic range for voice v.
     function randomDegree() {
@@ -492,7 +488,6 @@
     let loopRunning = false;  // rAF active (redraw loop always runs)
     let tempoAccums = [[0, 0, 0], [0, 0, 0]]; // [stream][voice] seconds toward next trigger
     let beatCount = [[0, 0, 0], [0, 0, 0]];   // [stream][voice] beats elapsed, for metric accents
-    let voiceResting = [false, false, false]; // true when this voice's last trigger was a rest
 
     // Pre-generated rest pattern per stream and voice: a fixed-length boolean loop
     // decided up front (instead of rolling the dice on every note). Each tempo stream
@@ -518,7 +513,10 @@
     // dark just before the next trigger.
     let voiceFlashNote = [null, null, null];
     let voiceFlashUntil = [0, 0, 0];
-    let fifthToken = [0, 0, 0];  // guards the delayed reset-to-manual per voice
+    // Semitone displacement of the shift applied to the last sounded note per voice,
+    // used to transpose that voice's circle (labels/dots/ring) while the note flashes,
+    // so anti-repeat degree changes are reflected on the circle.
+    let voiceShiftSemi = [0, 0, 0];
 
     /* ---------------------------------------------------------------------------
      * Audio engine: each voice triggers on its own TEMPO clock, so the three voices
@@ -544,9 +542,9 @@
     // beats, and a tiny jitter humanizes it. Higher velocity = louder/brighter layer.
     const VEL_BASE_LOW = 5;        // softest base velocity (narrow musical band)
     const VEL_BASE_HIGH = 12;      // loudest base velocity
-    // V3 sits in the bass register, so it uses a softer band than V1/V2.
-    const VEL_BASE_LOW_V3 = 1;
-    const VEL_BASE_HIGH_V3 = 8;
+    // V1 sits in the bass register, so it uses a softer band than V2/V3.
+    const VEL_BASE_LOW_V1 = 1;
+    const VEL_BASE_HIGH_V1 = 8;
     const VEL_ACCENT_STRONG = 3;   // boost on the downbeat (bar start)
     const VEL_ACCENT_MED = 1;      // boost on the mid-bar beat
     const VEL_BEATS_PER_BAR = 4;   // metric grouping for accents
@@ -605,9 +603,9 @@
     // Compute one velocity for voice v at the given beat index: the dynamics contour
     // + metric accent + light jitter.
     function computeVelocity(v, beatIndex) {
-      // V3 (index 2) uses its own, softer base band.
-      const lo = (v === 2) ? VEL_BASE_LOW_V3 : VEL_BASE_LOW;
-      const hi = (v === 2) ? VEL_BASE_HIGH_V3 : VEL_BASE_HIGH;
+      // V1 (index 0) uses its own, softer base band.
+      const lo = (v === 0) ? VEL_BASE_LOW_V1 : VEL_BASE_LOW;
+      const hi = (v === 0) ? VEL_BASE_HIGH_V1 : VEL_BASE_HIGH;
       let vel = lo + beatDynContour(v, beatIndex) * (hi - lo);
       const posInBar = ((beatIndex % VEL_BEATS_PER_BAR) + VEL_BEATS_PER_BAR) % VEL_BEATS_PER_BAR;
       if (posInBar === 0) vel += VEL_ACCENT_STRONG;                       // downbeat
@@ -767,7 +765,7 @@
         const parts = val.split(",").map(Number);
         if (parts.length === 3 && parts.every(Number.isFinite)) tempoSets[s] = parts;
       }
-      if (isPlaying) { stop(); start(true); } // restart to re-align, without the initial note
+      if (isPlaying) { stop(); start(); } // restart to re-align the streams
     }
 
     // Random stereo pan in [-spread, +spread] from the Pan control (per note).
@@ -829,14 +827,6 @@
       return ui.solo.value === "" ? -1 : +ui.solo.value;
     }
 
-    // Set a voice's Degree shift slider + label for display (does not change the manual base).
-    function setFifthDisplay(v, val) {
-      const el = document.getElementById("octshift_" + v);
-      if (el) el.value = val;
-      const lab = document.getElementById("octshiftVal_" + v);
-      if (lab) lab.textContent = (val > 0 ? "+" + val : String(val));
-    }
-
     // Sound one voice on one tempo stream: a single random note within the shared
     // harmony. Each (stream, voice) runs on its own tempo clock, so all active
     // streams sound simultaneously in polytempo.
@@ -847,39 +837,29 @@
 
       // Rest: read the pre-generated rest pattern at this beat position (loops).
       const rp = restPattern[s][v];
-      if (rp.length && rp[((beatIndex % rp.length) + rp.length) % rp.length]) { voiceResting[v] = true; return; }
-      voiceResting[v] = false;
+      if (rp.length && rp[((beatIndex % rp.length) + rp.length) % rp.length]) return;
 
       // Random pitch degree for this note.
       const idx = randomDegree();
 
-      // Degree shift selection for this note:
-      //  - "off":          use the manual Degree shift slider as the shift.
-      //  - "antirepeat1/2/3": shift is 0, but if the note would repeat the voice's
-      //                    previous sounded note, force a random nonzero shift within
-      //                    ±1, ±1–2 or ±1–3 degrees respectively to break it.
-      //  - "antirepeat":   same, with the widest ±1–4 range.
+      // Anti-repeat shift for this note: 0 normally, but if the note would repeat the
+      // voice's previous sounded note, a random nonzero degree shift within the mode's
+      // range (±1, ±1–2, ±1–3 or ±1–4) is applied to break the repetition.
       const rmode = voiceParams[v].repeatmode;
-      // Maximum shift magnitude per anti-repeat mode (undefined = "off").
+      // Maximum shift magnitude per anti-repeat mode.
       const ANTIREPEAT_MAX = { antirepeat1: 1, antirepeat2: 2, antirepeat3: 3, antirepeat: 4 };
-      const maxMag = ANTIREPEAT_MAX[rmode];
-      let shift;
-      if (maxMag != null) {
-        shift = 0; // base 0 in anti-repeat modes
-        const base = noteForDegree(v, idx, 0); // note at shift 0
-        if (voicePrevNote[s][v] != null && base.name === voicePrevNote[s][v]) {
-          // Random nonzero shift to break the repetition. V3 uses positive shifts
-          // only (so it moves up, never down); V1/V2 use both directions.
-          const mags = [];
-          for (let m = 1; m <= maxMag; m++) {
-            mags.push(m);
-            if (v !== 2) mags.push(-m); // V3 (index 2): upward only
-          }
-          shift = mags[Math.floor(Math.random() * mags.length)];
+      const maxMag = ANTIREPEAT_MAX[rmode] || 1;
+      let shift = 0; // base 0; only changed to break a repeat
+      const base = noteForDegree(v, idx, 0); // note at shift 0
+      if (voicePrevNote[s][v] != null && base.name === voicePrevNote[s][v]) {
+        // Random nonzero shift to break the repetition. V1 shifts up only, V3 down
+        // only, V2 both directions.
+        const mags = [];
+        for (let m = 1; m <= maxMag; m++) {
+          if (v !== 2) mags.push(m);   // V1, V2: upward
+          if (v !== 0) mags.push(-m);  // V2, V3: downward
         }
-        setFifthDisplay(v, shift); // reflect the applied shift
-      } else {
-        shift = vNum(v, "octshift"); // manual Degree shift applies
+        shift = mags[Math.floor(Math.random() * mags.length)];
       }
 
       const n = noteForDegree(v, idx, shift);
@@ -891,19 +871,17 @@
         // next trigger.
         voiceFlashNote[v] = n.name;
         voiceFlashUntil[v] = performance.now() + dur * 1000;
+        // Exact semitone displacement of the applied shift at this note's degree, so
+        // the circle can transpose to match while the note flashes.
+        const harm = voiceHarmony();
+        const centered = idx - degreeCenterOffset(harm, OCTAVE_SPAN);
+        voiceShiftSemi[v] = degreeToSemitoneH(centered + shift, harm) - degreeToSemitoneH(centered, harm);
+        // When paused, redraw so the circle updates even without the animation loop.
+        if (!isPlaying) render();
       }
-
-      // Once the note has sounded, restore the manual Degree shift display.
-      const token = ++fifthToken[v];
-      setTimeout(() => {
-        if (fifthToken[v] === token) {
-          setFifthDisplay(v, vNum(v, "octshift"));
-          if (!isPlaying) render();
-        }
-      }, Math.max(60, dur * 1000));
     }
 
-    function start(skipInitialTrigger) {
+    function start() {
       if (!audioCtx) initAudio();
       if (audioCtx.state === "suspended") audioCtx.resume();
       isPlaying = true;
@@ -912,7 +890,7 @@
       buildAllRestPatterns(); // fix this session's rest pattern up front
       buildAllVelocityPatterns(); // fix this session's velocity pattern up front
       voicePrevNote = [[null, null, null], [null, null, null]]; // reset anti-repeat history
-      voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
+      voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; voiceShiftSemi = [0, 0, 0]; // clear circle-ring flashes
       const btn = document.getElementById("playBtn");
       btn.classList.add("playing");
       btn.textContent = "■ Stop";
@@ -924,9 +902,8 @@
 
     function stop() {
       isPlaying = false;
-      for (let v = 0; v < VOICES; v++) { fifthToken[v]++; setFifthDisplay(v, vNum(v, "octshift")); voiceResting[v] = false; }
       voicePrevNote = [[null, null, null], [null, null, null]]; // clear anti-repeat history
-      voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; // clear circle-ring flashes
+      voiceFlashNote = [null, null, null]; voiceFlashUntil = [0, 0, 0]; voiceShiftSemi = [0, 0, 0]; // clear circle-ring flashes
       const btn = document.getElementById("playBtn");
       btn.classList.remove("playing");
       btn.textContent = "▶ Play";
@@ -1006,15 +983,25 @@
       vis.forEach((v, i) => {
         // Step along the stacking axis; stay centred on the other one. In portrait the
         // even spacing is pulled slightly toward the centre so the top and bottom
-        // circles sit closer in rather than hugging the canvas edges.
+        // circles sit closer in rather than hugging the canvas edges. Portrait also
+        // stacks bottom-up (V1 low at the bottom, V3 high at the top) to match register.
         const PORTRAIT_SPREAD = 0.88; // 1 = even spacing, lower = more centred
-        const evenY = slot * (i + 0.5);
+        const slotIndex = portrait ? (vis.length - 1 - i) : i;
+        const evenY = slot * (slotIndex + 0.5);
         const cx = portrait ? W * 0.5 : slot * (i + 0.5);
         const cy = portrait
           ? H * 0.5 + (evenY - H * 0.5) * PORTRAIT_SPREAD
           : H * 0.47;
         const color = VOICE_COLORS[v];
         const rootPc = +ui.root.value; // shared Root pitch class
+        // Semitone displacement used to transpose the whole circle (labels, dots,
+        // polygon, ring, root tick) while a note is sounding, so anti-repeat degree
+        // changes show on the circle. Untransposed when nothing is sounding.
+        const flashActive = isPlaying && voiceFlashNote[v] != null
+          && performance.now() < voiceFlashUntil[v];
+        const shiftSemi = flashActive ? voiceShiftSemi[v] : 0;
+        // Pitch class (relative to Root) sitting at angular slot k after transposition.
+        const relPcAt = (k) => (((k + shiftSemi) % 12) + 12) % 12;
 
         // Outer ring. Drawn in the muted foreground grey rather than the very dark
         // grid colour, so it reads clearly against the dark background.
@@ -1030,7 +1017,7 @@
         ctx.lineWidth = Math.max(1, R * 0.008);
         for (let k = 0; k < 12; k++) {
           const a = angleOf(k);
-          const isRoot = (k === 0);
+          const isRoot = (relPcAt(k) === 0);
           ctx.strokeStyle = hexToRgba(C.muted, isRoot ? 0.9 : 0.45);
           ctx.beginPath();
           ctx.moveTo(cx + (R - tickLen) * Math.cos(a), cy + (R - tickLen) * Math.sin(a));
@@ -1038,10 +1025,14 @@
           ctx.stroke();
         }
 
-        // Polygon joining the tones of the active harmony: its shape IS the scale.
+        // Polygon joining the tones of the active harmony: its shape IS the scale,
+        // rotated to the transposed positions.
         if (tones.length >= 2) {
+          const polySlots = tones
+            .map((t) => (((t - shiftSemi) % 12) + 12) % 12)
+            .sort((a, b) => a - b);
           ctx.beginPath();
-          tones.forEach((k, idx) => {
+          polySlots.forEach((k, idx) => {
             const [x, y] = posOf(cx, cy, k, R);
             if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
           });
@@ -1053,22 +1044,22 @@
           ctx.stroke();
         }
 
-        // Which semitone (from the Root) did this voice just strike?
-        // The ring appears only while the note flash is active. Rests never set a
-        // flash, and it is cleared on stop, so nothing shows when no note sounds.
+        // Which slot did this voice just strike? The sounded note already includes the
+        // shift, so undo it here to find the matching (transposed) slot. The ring
+        // appears only while the note flash is active.
         const flashing = isPlaying && voiceFlashNote[v] != null
           && performance.now() < voiceFlashUntil[v];
         const pc = flashing
           ? NOTE_NAMES.indexOf(voiceFlashNote[v].replace(/-?\d+$/, ""))
           : -1;
-        const curK = pc >= 0 ? (((pc - rootPc) % 12) + 12) % 12 : -1;
+        const curK = pc >= 0 ? (((pc - rootPc - shiftSemi) % 12) + 12) % 12 : -1;
 
         // The 12 semitone positions, with note-name labels outside the ring.
         ctx.font = Math.round(R * 0.15) + "px ui-monospace, Menlo, Consolas, monospace";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         for (let k = 0; k < 12; k++) {
-          const inScale = toneSet.has(k);
+          const inScale = toneSet.has(relPcAt(k));
           const [x, y] = posOf(cx, cy, k, R);
 
           ctx.beginPath();
@@ -1087,11 +1078,13 @@
 
           const [lx, ly] = posOf(cx, cy, k, R + dotR * 3.4);
           ctx.fillStyle = inScale ? color : C.muted;
-          ctx.fillText(NOTE_NAMES[(((rootPc + k) % 12) + 12) % 12], lx, ly);
+          // Full note name + octave for slot k, transposed by the current anti-repeat
+          // shift, so both the letter and the octave move when the degree changes.
+          ctx.fillText(noteName(VOICE_OCTAVE_OFFSET[v] * 12 + k + shiftSemi, rootPc), lx, ly);
         }
 
-        // Voice label: centred inside the circle in portrait (where vertical space
-        // between stacked circles is tight), under the circle in landscape.
+        // Voice label: centred in the circle in portrait (space between stacked
+        // circles is tight), under the circle in landscape.
         ctx.font = "600 " + Math.round(R * 0.20) + "px ui-monospace, Menlo, Consolas, monospace";
         ctx.fillStyle = color;
         ctx.fillText("V" + (v + 1), cx, portrait ? cy : cy + R + dotR * 3.4 + R * 0.30);
@@ -1173,9 +1166,12 @@
           const cid = s.id + "_" + v;
           if (s.type === "select") {
             const opts = s.options.map(([val, txt]) => {
-              // V3 (index 2) shifts upward only, so show its anti-repeat ranges with
-              // "+" instead of "±".
-              const label = (v === 2 && s.id === "repeatmode") ? txt.replace(/±/g, "+") : txt;
+              // V1 shifts up only (show "+"), V3 down only (show "−"); V2 keeps "±".
+              let label = txt;
+              if (s.id === "repeatmode") {
+                if (v === 0) label = txt.replace(/±/g, "+");
+                else if (v === 2) label = txt.replace(/±/g, "−");
+              }
               return '<option value="' + val + '"' + (val === voiceParams[v][s.id] ? " selected" : "") + '>' + label + '</option>';
             }).join("");
             ctrl.innerHTML = '<label>' + s.label + '</label><select id="' + cid + '">' + opts + '</select>';
